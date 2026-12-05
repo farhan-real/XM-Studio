@@ -12,12 +12,17 @@
     console.error('[XMQueue] Corrupted play mode in localStorage:', err);
   }
 
+  const MAX_SHUFFLE_HISTORY = 500;
   let currentQueue = null;
   let currentQueueIdx = -1;
   let currentTrackNum = 0;
   let currentQueueId = null;
   let shuffleSequence = [];
   let shufflePos = 0;
+  let shuffleHistory = [];
+  let shuffleHistoryPos = -1;
+  let pendingNavQueue = null;
+  let pendingNavIdx = -1;
 
   function isTrackPlayable(track) {
     if (!track) return false;
@@ -55,10 +60,79 @@
     shufflePos = 0;
   }
 
+  function resetShuffleHistory(initialIdx) {
+    if (playMode === 'shuffle' && currentQueue && typeof initialIdx === 'number' && initialIdx >= 0 && initialIdx < currentQueue.length) {
+      shuffleHistory = [initialIdx];
+      shuffleHistoryPos = 0;
+    } else {
+      shuffleHistory = [];
+      shuffleHistoryPos = -1;
+    }
+  }
+
+  function recordShuffleHistory(idx) {
+    if (playMode !== 'shuffle' || !currentQueue || typeof idx !== 'number' || idx < 0 || idx >= currentQueue.length) return;
+    if (shuffleHistoryPos >= 0 && shuffleHistory[shuffleHistoryPos] === idx) return;
+    if (shuffleHistoryPos >= 0 && shuffleHistoryPos < shuffleHistory.length - 1) {
+      shuffleHistory = shuffleHistory.slice(0, shuffleHistoryPos + 1);
+    } else if (shuffleHistoryPos < 0) {
+      shuffleHistory = [];
+    }
+    shuffleHistory.push(idx);
+    if (shuffleHistory.length > MAX_SHUFFLE_HISTORY) {
+      shuffleHistory.shift();
+    }
+    shuffleHistoryPos = shuffleHistory.length - 1;
+  }
+
+  function removeFromRemainingShufflePool(idx) {
+    for (let i = shufflePos; i < shuffleSequence.length; i++) {
+      if (shuffleSequence[i] === idx) {
+        shuffleSequence.splice(i, 1);
+        break;
+      }
+    }
+  }
+
+  function pickRandomPlayableIdxExcluding(excludeIdx) {
+    if (!currentQueue || currentQueue.length === 0) return -1;
+    const playable = [];
+    for (let i = 0; i < currentQueue.length; i++) {
+      if (isTrackPlayable(currentQueue[i])) playable.push(i);
+    }
+    if (playable.length === 0) return -1;
+    const candidates = (playable.length > 1 && excludeIdx >= 0)
+      ? playable.filter((idx) => idx !== excludeIdx)
+      : playable;
+    const pool = candidates.length > 0 ? candidates : playable;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function pickNextShuffleIdx() {
+    if (!currentQueue || currentQueue.length === 0) return -1;
+
+    while (shufflePos < shuffleSequence.length) {
+      const idx = shuffleSequence[shufflePos++];
+      if (idx >= 0 && idx < currentQueue.length && isTrackPlayable(currentQueue[idx]) && idx !== currentQueueIdx) {
+        return idx;
+      }
+    }
+
+    rebuildShuffleSequence();
+    while (shufflePos < shuffleSequence.length) {
+      const idx = shuffleSequence[shufflePos++];
+      if (idx >= 0 && idx < currentQueue.length && isTrackPlayable(currentQueue[idx])) {
+        return idx;
+      }
+    }
+    return -1;
+  }
+
   function setPlayMode(mode) {
     if (!['stop', 'next', 'repeat', 'shuffle'].includes(mode)) {
       throw new Error(`Unsupported play mode: "${mode}". Valid modes: stop, next, repeat, shuffle.`);
     }
+    const wasShuffle = (playMode === 'shuffle');
     playMode = mode;
     const isLooping = (mode === 'repeat');
     const isShuffle = (mode === 'shuffle');
@@ -68,17 +142,42 @@
       window.XMAudio.audioEl.loop = isLooping;
       window.XMAudio.player.setRepeat(isLooping);
     }
-    if (isShuffle) rebuildShuffleSequence();
+    if (isShuffle && !wasShuffle) {
+      resetShuffleHistory(currentQueueIdx);
+      rebuildShuffleSequence();
+    } else if (!isShuffle && wasShuffle) {
+      resetShuffleHistory(-1);
+    }
     if (window.XMApp && window.XMApp.syncPlayModeUI) window.XMApp.syncPlayModeUI(playMode);
     return playMode;
   }
 
   function setQueue(queue, idx, queueId) {
-    currentQueue = queue ? queue : null;
-    currentQueueIdx = (idx !== undefined) ? idx : -1;
-    currentQueueId = queueId ? queueId : ((queue && queue._playlistId) ? queue._playlistId : null);
-    const cur = (queue && typeof idx === 'number' && queue[idx]) ? queue[idx] : null;
-    currentTrackNum = (cur && cur.catalogIndex) ? cur.catalogIndex : ((typeof idx === 'number' && idx >= 0) ? (idx + 1) : 0);
+    const nextQueue = queue ? queue : null;
+    const nextIdx = (idx !== undefined) ? idx : -1;
+    const isInternalShuffleNav = (nextQueue !== null && nextQueue === pendingNavQueue && nextIdx === pendingNavIdx);
+    const isSameQueue = (nextQueue !== null && nextQueue === currentQueue);
+
+    pendingNavQueue = null;
+    pendingNavIdx = -1;
+
+    currentQueue = nextQueue;
+    currentQueueIdx = nextIdx;
+    currentQueueId = queueId ? queueId : ((nextQueue && nextQueue._playlistId) ? nextQueue._playlistId : null);
+    const cur = (nextQueue && typeof nextIdx === 'number' && nextQueue[nextIdx]) ? nextQueue[nextIdx] : null;
+    currentTrackNum = (cur && cur.catalogIndex) ? cur.catalogIndex : ((typeof nextIdx === 'number' && nextIdx >= 0) ? (nextIdx + 1) : 0);
+
+    if (isInternalShuffleNav) {
+      return;
+    }
+
+    if (isSameQueue && playMode === 'shuffle') {
+      recordShuffleHistory(nextIdx);
+      removeFromRemainingShufflePool(nextIdx);
+      return;
+    }
+
+    resetShuffleHistory(nextIdx);
     rebuildShuffleSequence();
   }
 
@@ -91,13 +190,33 @@
     if (playMode === 'stop' || !currentQueue || currentQueue.length <= 1) return [];
     const upcoming = [];
     if (playMode === 'shuffle') {
-      if (shuffleSequence.length === 0 || shufflePos >= shuffleSequence.length) {
-        rebuildShuffleSequence();
-      }
-      for (let i = 0; i < shuffleSequence.length && upcoming.length < count; i++) {
-        const idx = shuffleSequence[(shufflePos + i) % shuffleSequence.length];
+      const seenIndices = new Set();
+      if (currentQueueIdx >= 0) seenIndices.add(currentQueueIdx);
+      for (let i = shuffleHistoryPos + 1; i < shuffleHistory.length && upcoming.length < count; i++) {
+        const idx = shuffleHistory[i];
         const t = currentQueue[idx];
-        if (t && isTrackPlayable(t)) upcoming.push(t);
+        if (t && isTrackPlayable(t)) {
+          upcoming.push(t);
+          seenIndices.add(idx);
+        }
+      }
+      if (upcoming.length < count) {
+        if (shuffleSequence.length === 0 || shufflePos >= shuffleSequence.length) {
+          rebuildShuffleSequence();
+        }
+        const lastDecidedIdx = (shuffleHistory.length > 0 && shuffleHistoryPos >= 0)
+          ? shuffleHistory[shuffleHistory.length - 1]
+          : currentQueueIdx;
+        for (let i = shufflePos; i < shuffleSequence.length && upcoming.length < count; i++) {
+          const idx = shuffleSequence[i];
+          if (i === shufflePos && idx === lastDecidedIdx && shuffleSequence.length > 1) continue;
+          if (seenIndices.has(idx)) continue;
+          const t = currentQueue[idx];
+          if (t && isTrackPlayable(t) && !upcoming.includes(t)) {
+            upcoming.push(t);
+            seenIndices.add(idx);
+          }
+        }
       }
     } else {
       for (let i = 1; i < currentQueue.length && upcoming.length < count; i++) {
@@ -118,22 +237,35 @@
     throw new Error(`Track "${item.title ? item.title : item.id}" has no valid url or path defined.`);
   }
 
-  async function playTrackAt(idx) {
+  async function playTrackAt(idx, fromShuffleNav = false) {
     if (!currentQueue || idx < 0 || idx >= currentQueue.length) {
       throw new Error(`Cannot play track: index ${idx} out of queue bounds.`);
     }
     if (window.XMAudio && window.XMAudio.player) window.XMAudio.player.unlock();
-    const item = currentQueue[idx];
+    const targetQueue = currentQueue;
+    const item = targetQueue[idx];
     currentTrackNum = item.catalogIndex ? item.catalogIndex : (idx + 1);
+    const loadWithNavGuard = (src) => {
+      if (fromShuffleNav) {
+        pendingNavQueue = targetQueue;
+        pendingNavIdx = idx;
+      }
+      try {
+        window.XMAudio.loadTrack(src, `${item.artist} - ${item.title}.${(item.ext ? item.ext : 'xm').toLowerCase()}`, item, targetQueue, idx);
+      } finally {
+        pendingNavQueue = null;
+        pendingNavIdx = -1;
+      }
+    };
     if (item.isCustom || item.isFolderTrack) {
       let blob = item.blob;
       if (!blob && window.XMCustom) blob = await window.XMCustom.getTrackBlob(item.id);
       if (!blob) throw new Error(`Custom track blob not found in IndexedDB: "${item.title}"`);
-      window.XMAudio.loadTrack(blob, `${item.artist} - ${item.title}.${(item.ext ? item.ext : 'xm').toLowerCase()}`, item, currentQueue, idx);
+      loadWithNavGuard(blob);
       return;
     }
     const targetUrl = resolveTrackUrl(item);
-    window.XMAudio.loadTrack(targetUrl, `${item.artist} - ${item.title}.${(item.ext ? item.ext : 'xm').toLowerCase()}`, item, currentQueue, idx);
+    loadWithNavGuard(targetUrl);
   }
 
   function ensureQueue() {
@@ -148,6 +280,7 @@
       currentQueue = cat;
       currentQueueIdx = -1;
       currentQueueId = cat._playlistId ? cat._playlistId : null;
+      resetShuffleHistory(-1);
       rebuildShuffleSequence();
     }
   }
@@ -167,25 +300,39 @@
     ensureQueue();
     if (currentQueue && currentQueue.length > 0) {
       if (playMode === 'shuffle') {
-        if (shuffleSequence.length === 0 || shufflePos >= shuffleSequence.length) {
-          rebuildShuffleSequence();
+        let nextHistoryPos = shuffleHistoryPos + 1;
+        while (nextHistoryPos < shuffleHistory.length) {
+          const decidedIdx = shuffleHistory[nextHistoryPos];
+          if (decidedIdx >= 0 && decidedIdx < currentQueue.length && isTrackPlayable(currentQueue[decidedIdx])) {
+            shuffleHistoryPos = nextHistoryPos;
+            playTrackAt(decidedIdx, true);
+            return;
+          }
+          shuffleHistory.splice(nextHistoryPos, 1);
         }
-        if (shuffleSequence.length > 0) {
-          const nextIdx = shuffleSequence[shufflePos % shuffleSequence.length];
-          shufflePos = (shufflePos + 1) % shuffleSequence.length;
+
+        if (shuffleHistory.length === 0 && currentQueueIdx >= 0 && currentQueueIdx < currentQueue.length && isTrackPlayable(currentQueue[currentQueueIdx])) {
+          shuffleHistory = [currentQueueIdx];
+          shuffleHistoryPos = 0;
+        }
+
+        const nextIdx = pickNextShuffleIdx();
+        if (nextIdx >= 0) {
+          recordShuffleHistory(nextIdx);
+          playTrackAt(nextIdx, true);
+          return;
+        }
+      } else {
+        let nextIdx = (currentQueueIdx >= 0 && currentQueueIdx + 1 < currentQueue.length) ? currentQueueIdx + 1 : 0;
+        let count = 0;
+        while (count < currentQueue.length && !isTrackPlayable(currentQueue[nextIdx])) {
+          nextIdx = (nextIdx + 1) % currentQueue.length;
+          count++;
+        }
+        if (count < currentQueue.length) {
           playTrackAt(nextIdx);
           return;
         }
-      }
-      let nextIdx = (currentQueueIdx >= 0 && currentQueueIdx + 1 < currentQueue.length) ? currentQueueIdx + 1 : 0;
-      let count = 0;
-      while (count < currentQueue.length && !isTrackPlayable(currentQueue[nextIdx])) {
-        nextIdx = (nextIdx + 1) % currentQueue.length;
-        count++;
-      }
-      if (count < currentQueue.length) {
-        playTrackAt(nextIdx);
-        return;
       }
     }
     const err = new Error('Cannot play next track: No supported playable tracks in queue.');
@@ -202,21 +349,42 @@
       return;
     }
     if (playMode === 'shuffle') {
-      if (shuffleSequence.length > 0) {
-        shufflePos = (shufflePos - 1 + shuffleSequence.length) % shuffleSequence.length;
-        playTrackAt(shuffleSequence[shufflePos]);
+      let prevHistoryPos = shuffleHistoryPos - 1;
+      while (prevHistoryPos >= 0) {
+        const prevIdx = shuffleHistory[prevHistoryPos];
+        if (prevIdx >= 0 && prevIdx < currentQueue.length && isTrackPlayable(currentQueue[prevIdx])) {
+          shuffleHistoryPos = prevHistoryPos;
+          playTrackAt(prevIdx, true);
+          return;
+        }
+        shuffleHistory.splice(prevHistoryPos, 1);
+        shuffleHistoryPos--;
+        prevHistoryPos--;
+      }
+
+      const fallbackIdx = pickRandomPlayableIdxExcluding(currentQueueIdx);
+      if (fallbackIdx >= 0) {
+        if (shuffleHistory.length === 0 && currentQueueIdx >= 0 && currentQueueIdx < currentQueue.length && isTrackPlayable(currentQueue[currentQueueIdx])) {
+          shuffleHistory = [fallbackIdx, currentQueueIdx];
+        } else {
+          shuffleHistory.unshift(fallbackIdx);
+          if (shuffleHistory.length > MAX_SHUFFLE_HISTORY) shuffleHistory.pop();
+        }
+        shuffleHistoryPos = 0;
+        playTrackAt(fallbackIdx, true);
         return;
       }
-    }
-    let prevIdx = currentQueueIdx > 0 ? currentQueueIdx - 1 : currentQueue.length - 1;
-    let count = 0;
-    while (count < currentQueue.length && !isTrackPlayable(currentQueue[prevIdx])) {
-      prevIdx = prevIdx > 0 ? prevIdx - 1 : currentQueue.length - 1;
-      count++;
-    }
-    if (count < currentQueue.length) {
-      playTrackAt(prevIdx);
-      return;
+    } else {
+      let prevIdx = currentQueueIdx > 0 ? currentQueueIdx - 1 : currentQueue.length - 1;
+      let count = 0;
+      while (count < currentQueue.length && !isTrackPlayable(currentQueue[prevIdx])) {
+        prevIdx = prevIdx > 0 ? prevIdx - 1 : currentQueue.length - 1;
+        count++;
+      }
+      if (count < currentQueue.length) {
+        playTrackAt(prevIdx);
+        return;
+      }
     }
     const err = new Error('Cannot play previous track: No supported playable tracks in queue.');
     console.error('[XMQueue]', err);
@@ -232,25 +400,14 @@
       return false;
     }
 
-    const playableIndices = [];
-    for (let i = 0; i < currentQueue.length; i++) {
-      if (isTrackPlayable(currentQueue[i])) playableIndices.push(i);
-    }
-
-    if (playableIndices.length === 0) {
+    const chosenIdx = pickRandomPlayableIdxExcluding(currentQueueIdx);
+    if (chosenIdx < 0) {
       const err = new Error('No supported playable tracks available to select randomly.');
       console.error('[XMQueue]', err);
       alert('Random Play Error: ' + err.message);
       return false;
     }
 
-    let candidates = playableIndices;
-    if (playableIndices.length > 1 && currentQueueIdx >= 0) {
-      const withoutCurrent = playableIndices.filter((idx) => idx !== currentQueueIdx);
-      if (withoutCurrent.length > 0) candidates = withoutCurrent;
-    }
-
-    const chosenIdx = candidates[Math.floor(Math.random() * candidates.length)];
     playTrackAt(chosenIdx);
     return true;
   }
