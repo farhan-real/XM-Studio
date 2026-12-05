@@ -132,6 +132,7 @@
     if (!['stop', 'next', 'repeat', 'shuffle'].includes(mode)) {
       throw new Error(`Unsupported play mode: "${mode}". Valid modes: stop, next, repeat, shuffle.`);
     }
+    const prevMode = playMode;
     const wasShuffle = (playMode === 'shuffle');
     playMode = mode;
     const isLooping = (mode === 'repeat');
@@ -149,6 +150,13 @@
       resetShuffleHistory(-1);
     }
     if (window.XMApp && window.XMApp.syncPlayModeUI) window.XMApp.syncPlayModeUI(playMode);
+    if (prevMode !== mode && window.XMPrecompiler) {
+      if (mode === 'stop') {
+        if (window.XMPrecompiler.cancel) window.XMPrecompiler.cancel();
+      } else if (window.XMPrecompiler.onContextChanged) {
+        window.XMPrecompiler.onContextChanged(400);
+      }
+    }
     return playMode;
   }
 
@@ -207,15 +215,25 @@
         const lastDecidedIdx = (shuffleHistory.length > 0 && shuffleHistoryPos >= 0)
           ? shuffleHistory[shuffleHistory.length - 1]
           : currentQueueIdx;
-        for (let i = shufflePos; i < shuffleSequence.length && upcoming.length < count; i++) {
-          const idx = shuffleSequence[i];
-          if (i === shufflePos && idx === lastDecidedIdx && shuffleSequence.length > 1) continue;
-          if (seenIndices.has(idx)) continue;
-          const t = currentQueue[idx];
-          if (t && isTrackPlayable(t) && !upcoming.includes(t)) {
-            upcoming.push(t);
-            seenIndices.add(idx);
+        const collectFromPool = (startIdx) => {
+          let added = 0;
+          for (let i = startIdx; i < shuffleSequence.length && upcoming.length < count; i++) {
+            const idx = shuffleSequence[i];
+            if (i === startIdx && idx === lastDecidedIdx && shuffleSequence.length > 1) continue;
+            if (seenIndices.has(idx)) continue;
+            const t = currentQueue[idx];
+            if (t && isTrackPlayable(t) && !upcoming.includes(t)) {
+              upcoming.push(t);
+              seenIndices.add(idx);
+              added++;
+            }
           }
+          return added;
+        };
+        const added = collectFromPool(shufflePos);
+        if (added === 0 && shufflePos > 0) {
+          rebuildShuffleSequence();
+          collectFromPool(0);
         }
       }
     } else {

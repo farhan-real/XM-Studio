@@ -79,12 +79,18 @@
     try {
       const buf = await resolveTrackBuffer(targetTrack);
       if (!buf || currentPrecompileTrackId !== targetTrack.id) {
-        isRunning = false;
+        if (currentPrecompileTrackId === targetTrack.id) {
+          isRunning = false;
+          currentPrecompileTrackId = null;
+        }
         return;
       }
 
       if (window.AudioCompiler.isCompilingActive) {
-        isRunning = false;
+        if (currentPrecompileTrackId === targetTrack.id) {
+          isRunning = false;
+          currentPrecompileTrackId = null;
+        }
         return;
       }
 
@@ -157,6 +163,23 @@
     currentPrecompileTrackId = null;
   }
 
+  function isTargetStillUpcoming(trackId) {
+    if (!trackId || !window.XMQueue || !window.XMQueue.getUpcomingTracks) return false;
+    const upcoming = window.XMQueue.getUpcomingTracks(LOOKAHEAD_COUNT);
+    return Array.isArray(upcoming) && upcoming.some((t) => t && t.id === trackId);
+  }
+
+  function onContextChanged(delayMs = 500) {
+    if (window.XMQueue && window.XMQueue.playMode === 'stop') {
+      cancel();
+      return;
+    }
+    if (isRunning && currentPrecompileTrackId && !isTargetStillUpcoming(currentPrecompileTrackId)) {
+      cancel();
+    }
+    schedule(delayMs);
+  }
+
   function init() {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) cancel();
@@ -173,8 +196,9 @@
     init,
     schedule,
     cancel,
+    onContextChanged,
     onActiveCompileComplete: () => schedule(600),
-    onTrackLoaded: () => schedule(1200),
+    onTrackLoaded: () => onContextChanged(1200),
     isPrecompiling: () => isRunning,
     getCurrentTrackId: () => currentPrecompileTrackId
   };

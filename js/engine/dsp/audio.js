@@ -447,6 +447,7 @@
         window.XMApp.updateTrackUI(targetTitle, targetArtist, activeEngine, '2CH', true, trackNum);
         if (window.XMApp.setCompileStatus) window.XMApp.setCompileStatus('ready');
       }
+      if (window.XMPrecompiler && window.XMPrecompiler.onTrackLoaded) window.XMPrecompiler.onTrackLoaded();
       return;
     }
 
