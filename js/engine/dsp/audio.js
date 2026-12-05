@@ -87,6 +87,16 @@
     }
   }
 
+  function playNativeElement(errorPrefix) {
+    audioEl.play().then(() => notifyPlayState(true)).catch((err) => {
+      if (err && err.name === 'AbortError') return;
+      console.error('[XMAudio]', err);
+      notifyPlayState(false);
+      if (window.XMApp && window.XMApp.setStatus) window.XMApp.setStatus('error');
+      alert(`${errorPrefix}: ${err.message}`);
+    });
+  }
+
   function setPaused(wantPaused) {
     player.unlock();
     if (wantPaused) {
@@ -97,24 +107,21 @@
       if (audioEl.ended || (audioEl.duration > 0 && audioEl.currentTime >= audioEl.duration - 0.1)) {
         safeSeekAudio(audioEl, 0);
       }
-      audioEl.play().then(() => notifyPlayState(true)).catch((err) => {
-        console.error('[XMAudio]', err);
-        notifyPlayState(false);
-        if (window.XMApp && window.XMApp.setStatus) window.XMApp.setStatus('error');
-        alert('Audio Playback Error: ' + err.message);
-      });
+      playNativeElement('Audio Playback Error');
     } else {
+      if (!player.currentPlayingNode && !currentRawBuffer) {
+        if (!currentAudioSrc && window.XMQueue && window.XMQueue.playNextTrack) {
+          window.XMQueue.playNextTrack(true);
+        }
+        return;
+      }
       if (!player.currentPlayingNode && currentRawBuffer) {
         player.play(currentRawBuffer);
       } else if (player.currentPlayingNode && player.currentPlayingNode.paused) {
         if (activeDuration > 0 && player.getPosition() >= activeDuration - 0.1) player.seek(0);
         player.togglePause();
       }
-      audioEl.play().then(() => notifyPlayState(true)).catch((err) => {
-        console.error('[XMAudio]', err);
-        notifyPlayState(false);
-        alert('Carrier Audio Error: ' + err.message);
-      });
+      notifyPlayState(true);
     }
   }
 
@@ -146,6 +153,16 @@
       window.XMApp.updateTrackUI(`${title ? title : filename} (Unsupported)`, err.message, 'UNSUPPORTED', '--', false, 0);
     }
     alert(err.message);
+  }
+
+  function handleLoadError(title, filename, err) {
+    unload();
+    const msg = (err && err.message) ? err.message : 'Unable to load audio module.';
+    console.error('[XMAudio] Track load error:', err);
+    if (window.XMApp) {
+      window.XMApp.updateTrackUI(`${title ? title : filename} (Load Error)`, msg, 'ERROR', '--', false, 0);
+    }
+    alert(`Track Load Error: ${msg}`);
   }
 
   function unload() {
@@ -409,11 +426,7 @@
           window.XMBackground.updateMetadata(targetTitle, targetArtist);
           window.XMBackground.setPlaybackState(true);
         }
-        audioEl.play().then(() => notifyPlayState(true)).catch((err) => {
-          console.error('[XMAudio]', err);
-          notifyPlayState(false);
-          alert('Playback Error: ' + err.message);
-        });
+        playNativeElement('Playback Error');
         if (window.XMApp) {
           window.XMApp.updateTrackUI(targetTitle, targetArtist, activeEngine, activeChannels, true, trackNum);
           if (activeDuration > 0) window.XMApp.updateDuration(activeDuration);
@@ -438,11 +451,7 @@
         window.XMBackground.updateMetadata(targetTitle, targetArtist);
         window.XMBackground.setPlaybackState(true);
       }
-      audioEl.play().then(() => notifyPlayState(true)).catch((err) => {
-        console.error('[XMAudio]', err);
-        notifyPlayState(false);
-        alert('Playback Error: ' + err.message);
-      });
+      playNativeElement('Playback Error');
       if (window.XMApp) {
         window.XMApp.updateTrackUI(targetTitle, targetArtist, activeEngine, '2CH', true, trackNum);
         if (window.XMApp.setCompileStatus) window.XMApp.setCompileStatus('ready');
@@ -465,7 +474,7 @@
       player.setRepeat(window.XMQueue ? window.XMQueue.isLooping : false);
       const node = player.play(buf);
       if (!node) {
-        handleUnsupported(targetTitle, currentExt, fallbackName);
+        handleLoadError(targetTitle, fallbackName, new Error('DSP pipeline failed to start playback.'));
         return;
       }
       const meta = player.currentMetadata;
@@ -491,8 +500,7 @@
       }
     }, (err) => {
       if (loadId !== currentLoadId) return;
-      console.error('[XMAudio]', err);
-      handleUnsupported(targetTitle, currentExt, fallbackName);
+      handleLoadError(targetTitle, fallbackName, err);
     });
   }
 

@@ -29,7 +29,7 @@ self.libopenmpt.locateFile = function(f) {
 importScripts('../../libopenmpt.js');
 
 let directPort = null, sampleRate = 0, modulePtr = 0, ptrToFile = 0, isPlaying = false;
-let repeatCount = -1, leftBufferPtr = 0, rightBufferPtr = 0, renderedFrames = 0;
+let repeatCount = -1, leftBufferPtr = 0, rightBufferPtr = 0, renderedFrames = 0, activeLoadId = 0;
 const CHUNK_FRAMES = 4096;
 
 function isEngineReady() {
@@ -167,8 +167,11 @@ self.onmessage = function(e) {
       if (msgEvent.data && msgEvent.data.type === 'pull') renderBatch(msgEvent.data.count ? msgEvent.data.count : 1);
     };
   } else if (data.action === 'load') {
+    const loadId = (typeof data.loadId === 'number') ? data.loadId : 0;
+    activeLoadId = loadId;
     freeModule();
     waitForEngine(() => {
+      if (loadId !== activeLoadId) return;
       try {
         const byteArray = new Uint8Array(data.buffer);
         if (!byteArray || byteArray.byteLength === 0) throw new Error('Empty module buffer received.');
@@ -188,18 +191,20 @@ self.onmessage = function(e) {
         libopenmpt.ccall('openmpt_module_set_repeat_count', 'number', ['number', 'number'], [modulePtr, repeatCount]);
 
         renderedFrames = 0;
-        self.postMessage({ type: 'metadata', meta: meta });
+        self.postMessage({ type: 'metadata', loadId: loadId, meta: meta });
       } catch (err) {
+        if (loadId !== activeLoadId) return;
         console.error('[dspworker] Exception during module load:', err);
-        self.postMessage({ type: 'error', message: err.message });
+        self.postMessage({ type: 'error', loadId: loadId, message: err.message });
       }
     }, (err) => {
+      if (loadId !== activeLoadId) return;
       console.error('[dspworker] Engine readiness error:', err);
-      self.postMessage({ type: 'error', message: err.message });
+      self.postMessage({ type: 'error', loadId: loadId, message: err.message });
     });
   } else if (data.action === 'play') {
     if (!modulePtr) {
-      self.postMessage({ type: 'error', message: 'Cannot play: No tracker module is loaded.' });
+      self.postMessage({ type: 'error', loadId: 0, message: 'Cannot play: No tracker module is loaded.' });
       return;
     }
     isPlaying = true;
@@ -225,6 +230,7 @@ self.onmessage = function(e) {
     }
     if (directPort) directPort.postMessage({ type: 'flush', position: 0 });
   } else if (data.action === 'unload') {
+    activeLoadId++;
     freeModule();
     if (directPort) directPort.postMessage({ type: 'flush', position: 0 });
   }

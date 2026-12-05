@@ -38,6 +38,8 @@
     this.handlers = {};
     this.pendingLoadCallback = null;
     this.pendingLoadErrback = null;
+    this.loadSeq = 0;
+    this.activeFetchController = null;
 
     this.initPipeline();
   }
@@ -95,6 +97,7 @@
       const data = e.data;
       if (!data) return;
       if (data.type === 'metadata') {
+        if (typeof data.loadId === 'number' && data.loadId !== this.loadSeq) return;
         this.currentMetadata = data.meta;
         if (!data.meta || typeof data.meta.duration !== 'number' || data.meta.duration <= 0) {
           const err = new Error('Invalid metadata received: missing valid duration.');
@@ -116,6 +119,11 @@
         }
       } else if (data.type === 'error') {
         const err = new Error(`DSP Worker Error: ${data.message}`);
+        if (data.loadId === 0) {
+          this.fireEvent('onError', err);
+          return;
+        }
+        if (typeof data.loadId === 'number' && data.loadId !== this.loadSeq) return;
         if (typeof this.pendingLoadErrback === 'function') {
           const eb = this.pendingLoadErrback;
           this.pendingLoadCallback = null;
@@ -138,20 +146,35 @@
     }
   };
 
+  ChiptuneJsPlayer.prototype.cancelPendingLoad = function() {
+    this.loadSeq++;
+    if (this.activeFetchController) {
+      this.activeFetchController.abort();
+      this.activeFetchController = null;
+    }
+    this.pendingLoadCallback = null;
+    this.pendingLoadErrback = null;
+  };
+
   ChiptuneJsPlayer.prototype.load = function(input, callback, errback) {
     this.unlock();
+    this.cancelPendingLoad();
+    const seq = this.loadSeq;
     this.currentPosition = 0;
     this.cachedDuration = 0;
 
     const finishLoad = (buf) => {
+      if (seq !== this.loadSeq) return;
       this.initPipeline()
         .then(() => {
+          if (seq !== this.loadSeq) return;
           this.pendingLoadCallback = () => callback(buf);
           this.pendingLoadErrback = (err) => { if (errback) errback(err); };
           const copy = buf.slice(0);
-          this.dspWorker.postMessage({ action: 'load', buffer: copy, repeatCount: this.repeatCount }, [copy]);
+          this.dspWorker.postMessage({ action: 'load', loadId: seq, buffer: copy, repeatCount: this.repeatCount }, [copy]);
         })
         .catch((err) => {
+          if (seq !== this.loadSeq) return;
           if (errback) errback(err);
           this.fireEvent('onError', err);
         });
@@ -159,21 +182,34 @@
 
     if (input instanceof File || input instanceof Blob) {
       const reader = new FileReader();
-      reader.onload = () => finishLoad(reader.result);
+      reader.onload = () => {
+        if (seq !== this.loadSeq) return;
+        finishLoad(reader.result);
+      };
       reader.onerror = () => {
+        if (seq !== this.loadSeq) return;
         const err = new Error(`Failed to read file: ${reader.error ? reader.error.message : 'Unknown'}`);
         if (errback) errback(err);
         this.fireEvent('onError', err);
       };
       reader.readAsArrayBuffer(input);
     } else if (typeof input === 'string') {
-      fetch(input)
+      const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      this.activeFetchController = controller;
+      fetch(input, controller ? { signal: controller.signal } : undefined)
         .then((res) => {
+          if (seq !== this.loadSeq) return null;
           if (!res.ok) throw new Error(`HTTP ${res.status} fetching module from ${input}`);
           return res.arrayBuffer();
         })
-        .then(finishLoad)
+        .then((buf) => {
+          if (this.activeFetchController === controller) this.activeFetchController = null;
+          if (!buf || seq !== this.loadSeq) return;
+          finishLoad(buf);
+        })
         .catch((err) => {
+          if (this.activeFetchController === controller) this.activeFetchController = null;
+          if ((err && err.name === 'AbortError') || seq !== this.loadSeq) return;
           if (errback) errback(err);
           this.fireEvent('onError', err);
         });
@@ -206,6 +242,7 @@
   };
 
   ChiptuneJsPlayer.prototype.stop = function() {
+    this.cancelPendingLoad();
     if (this.dspWorker) this.dspWorker.postMessage({ action: 'stop' });
     if (this.workletNode) {
       this.workletNode.port.postMessage({ type: 'flush', position: 0 });
@@ -220,6 +257,7 @@
   };
 
   ChiptuneJsPlayer.prototype.unload = function() {
+    this.cancelPendingLoad();
     if (this.dspWorker) this.dspWorker.postMessage({ action: 'unload' });
     if (this.workletNode) {
       this.workletNode.port.postMessage({ type: 'flush', position: 0 });

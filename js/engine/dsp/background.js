@@ -86,27 +86,23 @@
       audioEl.loop = true;
     }
 
-    const onReady = () => {
-      if (positionSec > 0 && isFinite(positionSec)) {
-        try { audioEl.currentTime = Math.min(positionSec, audioEl.duration || positionSec); } catch (e) {}
-      }
-      if (shouldPlay && audioEl.paused) {
-        audioEl.play().then(() => {
-          if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
-          updatePositionState();
-        }).catch(() => {});
-      }
-    };
-
-    if (audioEl.readyState >= 1) onReady();
-    else audioEl.addEventListener('loadedmetadata', onReady, { once: true });
-
-    if (shouldPlay && audioEl.paused) {
+    const startCarrierPlayback = () => {
+      if (!shouldPlay || !audioEl.paused) return;
       audioEl.play().then(() => {
         if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
         updatePositionState();
       }).catch(() => {});
-    }
+    };
+
+    const onReady = () => {
+      if (positionSec > 0 && isFinite(positionSec)) {
+        try { audioEl.currentTime = Math.min(positionSec, audioEl.duration || positionSec); } catch (e) {}
+      }
+      startCarrierPlayback();
+    };
+
+    if (audioEl.readyState >= 1) onReady();
+    else audioEl.addEventListener('loadedmetadata', onReady, { once: true });
   }
 
   function releaseCarrier() {
