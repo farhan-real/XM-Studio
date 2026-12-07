@@ -173,7 +173,14 @@
   background: rgba(234, 179, 8, 0.2) !important;
   border: 1px solid rgba(234, 179, 8, 0.6) !important;
   box-shadow: 0 0 12px rgba(234, 179, 8, 0.25);
-  animation: pulse-compiling 1.2s infinite ease-in-out;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .badge-compile.status-compiling,
+  #compileBadge.status-compiling,
+  .status-compiling {
+    animation: pulse-compiling 1.2s infinite ease-in-out;
+  }
 }
 .badge-compile.status-compiling .spec-key,
 #compileBadge.status-compiling .spec-key {

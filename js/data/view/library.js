@@ -14,7 +14,7 @@
 
   function ensureDomPool() {
     if (cardPool.length > 0) return;
-    tableBody.innerHTML = '';
+    tableBody.replaceChildren();
     emptyMsgEl = document.createElement('div');
     emptyMsgEl.className = 'library-empty-msg';
     emptyMsgEl.style.display = 'none';
@@ -30,8 +30,8 @@
         '<div class="track-card-content">' +
           '<div class="track-card-row1"><span class="track-card-title"></span><span class="fmt-badge"></span></div>' +
           '<div class="track-card-row2"><span class="track-card-artist"></span><div class="track-card-actions">' +
-            '<button class="km-btn-icon" data-action="fav" title="Favorite"><svg viewBox="0 0 24 24" class="t-icon-xs" fill="none" stroke="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></button>' +
-            '<button class="km-btn-icon" data-action="add-pl" title="Add to playlist"><svg viewBox="0 0 24 24" class="t-icon-xs"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg></button>' +
+            '<button type="button" class="km-btn-icon" data-action="fav" title="Favorite" aria-label="Add to favorites" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" class="t-icon-xs" fill="none" stroke="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></button>' +
+            '<button type="button" class="km-btn-icon" data-action="add-pl" title="Add to playlist" aria-label="Add to playlist"><svg aria-hidden="true" viewBox="0 0 24 24" class="t-icon-xs"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg></button>' +
           '</div></div>' +
         '</div>';
 
@@ -71,6 +71,8 @@
     }
     if (el._artist.textContent !== track.artist) el._artist.textContent = track.artist;
     el._favBtn.classList.toggle('active', isFav);
+    el._favBtn.setAttribute('aria-pressed', String(isFav));
+    el._favBtn.setAttribute('aria-label', isFav ? 'Remove from favorites' : 'Add to favorites');
   }
 
   function initScroller() {
@@ -233,13 +235,22 @@
     return track;
   }
 
+  function syncTabSelection(selectedTab) {
+    [tabArchive, tabPlaylists, tabFavs, tabSource].forEach((t) => {
+      const isSelected = (t === selectedTab);
+      t.classList.toggle('active', isSelected);
+      t.setAttribute('aria-selected', String(isSelected));
+      t.tabIndex = isSelected ? 0 : -1;
+    });
+  }
+
   function switchTab(tabId) {
     activeTab = tabId;
-    [tabArchive, tabPlaylists, tabFavs, tabSource].forEach((t) => t.classList.remove('active'));
     [paneTable, panePlaylists, paneSource].forEach((p) => p.classList.add('hide'));
 
     if (tabId === 'archive') {
-      tabArchive.classList.add('active');
+      syncTabSelection(tabArchive);
+      paneTable.setAttribute('aria-labelledby', 'tabArchive');
       searchBarWrap.classList.remove('hide');
       paneTable.classList.remove('hide');
       searchInput.placeholder = 'Filter #, artist (A-Z), title, or folder...';
@@ -254,7 +265,8 @@
       }
       if (currentlyPlayingId) scrollToTrack(currentlyPlayingId);
     } else if (tabId === 'favorites') {
-      tabFavs.classList.add('active');
+      syncTabSelection(tabFavs);
+      paneTable.setAttribute('aria-labelledby', 'tabFavorites');
       searchBarWrap.classList.remove('hide');
       paneTable.classList.remove('hide');
       searchInput.placeholder = 'Filter favorites by #, artist, title...';
@@ -262,19 +274,44 @@
       renderedTab = 'favorites';
       if (currentlyPlayingId) scrollToTrack(currentlyPlayingId);
     } else if (tabId === 'playlists') {
-      tabPlaylists.classList.add('active');
+      syncTabSelection(tabPlaylists);
       searchBarWrap.classList.add('hide');
       panePlaylists.classList.remove('hide');
       if (window.XMPlaylistUI) window.XMPlaylistUI.renderPlaylists();
       renderedTab = 'playlists';
     } else if (tabId === 'source') {
-      tabSource.classList.add('active');
+      syncTabSelection(tabSource);
       searchBarWrap.classList.add('hide');
       paneSource.classList.remove('hide');
       countBadge.textContent = 'SOURCES';
       renderedTab = 'source';
       if (window.XMSources) window.XMSources.renderLists();
     }
+  }
+
+  const TAB_ORDER = [
+    [tabArchive, 'archive'],
+    [tabPlaylists, 'playlists'],
+    [tabFavs, 'favorites'],
+    [tabSource, 'source']
+  ];
+  const tabListEl = tabArchive ? tabArchive.closest('[role="tablist"]') : null;
+  if (tabListEl) {
+    tabListEl.addEventListener('keydown', (e) => {
+      const idx = TAB_ORDER.findIndex(([el]) => el === e.target);
+      if (idx < 0) return;
+      let nextIdx = -1;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % TAB_ORDER.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = TAB_ORDER.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        const [nextEl, nextId] = TAB_ORDER[nextIdx];
+        switchTab(nextId);
+        nextEl.focus();
+      }
+    });
   }
 
   tabArchive.addEventListener('click', () => switchTab('archive'));

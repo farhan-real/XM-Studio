@@ -81,10 +81,18 @@
   flex-shrink: 0;
 }
 
-.t-btn:hover:not([disabled]):not(.active) {
+.t-btn:hover:not(:disabled):not(.active) {
   background: var(--surface-elevated);
   border-color: var(--border-strong);
   color: var(--text-primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .t-btn:active:not(:disabled),
+  .action-btn:active:not(:disabled),
+  .mode-switch-btn:active {
+    scale: 0.97;
+  }
 }
 
 .t-btn.active,
@@ -185,6 +193,9 @@
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
   padding: 4px;
 }
 
@@ -279,7 +290,7 @@
   transition: all 0.12s ease;
 }
 
-.action-btn:hover {
+.action-btn:hover:not(:disabled) {
   background: var(--surface-elevated);
   border-color: var(--border-strong);
 }

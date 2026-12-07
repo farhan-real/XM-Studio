@@ -2,6 +2,21 @@
  * js/data/view/shortcuts.js - Workstation keyboard navigation and shortcut coordinator.
  */
 (function(window) {
+  const SHORTCUT_ITEMS = [
+    ['Play / Pause', 'Space / K', ''],
+    ['Seek Backward / Forward (5s)', '← / →', ''],
+    ['Volume Up / Down (5%)', '↑ / ↓', 'shortcut-key--gold'],
+    ['Next Track', 'Shift + → / N / ]', 'shortcut-key--purple'],
+    ['Previous Track', 'Shift + ← / P / [', 'shortcut-key--purple'],
+    ['Mute / Unmute', 'M', ''],
+    ['Favorite Track', 'F', 'shortcut-key--gold'],
+    ['Random Track', 'R', 'shortcut-key--light'],
+    ['Cycle Mode (Next, Loop, Rand, Stop)', 'S', 'shortcut-key--rose'],
+    ['Focus Archive Search', '/', 'shortcut-key--light'],
+    ['Shortcut Guide / Help', 'H / F1', ''],
+    ['Close Modal / Cancel', 'Esc', 'shortcut-key--muted']
+  ];
+
   function isInputActive(e) {
     const t = e.target;
     if (!t) return false;
@@ -36,47 +51,40 @@
   }
 
   function openHelpModal() {
-    const backdrop = document.getElementById('studioModalBackdrop');
-    const title = document.getElementById('studioModalTitle');
-    const body = document.getElementById('studioModalBody');
-    const footer = document.getElementById('studioModalFooter');
-    if (!backdrop || !title || !body || !footer) return;
+    if (!window.XMModal) return;
+    const { bodyEl, footerEl, el } = window.XMModal;
+    window.XMModal.clearContent();
 
-    title.textContent = 'KEYBOARD SHORTCUTS';
-    body.innerHTML =
-      '<div style="display:flex;flex-direction:column;gap:7px;padding:4px 0;">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:4px;"><span style="font-size:0.78rem;color:var(--text-secondary);">Play / Pause</span><span style="font-family:var(--font-mono);font-size:0.70rem;color:var(--accent);font-weight:700;">Space / K</span></div>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:4px;"><span style="font-size:0.78rem;color:var(--text-secondary);">Seek Backward / Forward (5s)</span><span style="font-family:var(--font-mono);font-size:0.70rem;color:var(--accent);font-weight:700;">← / →</span></div>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:4px;"><span style="font-size:0.78rem;color:var(--text-secondary);">Volume Up / Down (5%)</span><span style="font-family:var(--font-mono);font-size:0.70rem;color:var(--col-gold);font-weight:700;">↑ / ↓</span></div>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:4px;"><span style="font-size:0.78rem;color:var(--text-secondary);">Next Track</span><span style="font-family:var(--font-mono);font-size:0.70rem;color:var(--col-purple);font-weight:700;">Shift + → / N / ]</span></div>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:4px;"><span style="font-size:0.78rem;color:var(--text-secondary);">Previous Track</span><span style="font-family:var(--font-mono);font-size:0.70rem;color:var(--col-purple);font-weight:700;">Shift + ← / P / [</span></div>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:4px;"><span style="font-size:0.78rem;color:var(--text-secondary);">Mute / Unmute</span><span style="font-family:var(--font-mono);font-size:0.70rem;color:var(--accent);font-weight:700;">M</span></div>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:4px;"><span style="font-size:0.78rem;color:var(--text-secondary);">Favorite Track</span><span style="font-family:var(--font-mono);font-size:0.70rem;color:var(--col-gold);font-weight:700;">F</span></div>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:4px;"><span style="font-size:0.78rem;color:var(--text-secondary);">Random Track</span><span style="font-family:var(--font-mono);font-size:0.70rem;color:var(--text-primary);font-weight:700;">R</span></div>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:4px;"><span style="font-size:0.78rem;color:var(--text-secondary);">Cycle Mode (Next, Loop, Rand, Stop)</span><span style="font-family:var(--font-mono);font-size:0.70rem;color:var(--col-rose);font-weight:700;">S</span></div>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:4px;"><span style="font-size:0.78rem;color:var(--text-secondary);">Focus Archive Search</span><span style="font-family:var(--font-mono);font-size:0.70rem;color:var(--text-primary);font-weight:700;">/</span></div>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:4px;"><span style="font-size:0.78rem;color:var(--text-secondary);">Shortcut Guide / Help</span><span style="font-family:var(--font-mono);font-size:0.70rem;color:var(--accent);font-weight:700;">H / F1</span></div>' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:rgba(255,255,255,0.03);border-radius:4px;"><span style="font-size:0.78rem;color:var(--text-secondary);">Close Modal / Cancel</span><span style="font-family:var(--font-mono);font-size:0.70rem;color:var(--text-tertiary);font-weight:700;">Esc</span></div>' +
-      '</div>';
+    const list = el('div', 'shortcuts-list');
+    for (let i = 0; i < SHORTCUT_ITEMS.length; i++) {
+      const [label, key, variant] = SHORTCUT_ITEMS[i];
+      const row = el('div', 'shortcut-row');
+      row.append(
+        el('span', 'shortcut-label', label),
+        el('span', variant ? `shortcut-key ${variant}` : 'shortcut-key', key)
+      );
+      list.appendChild(row);
+    }
 
-    footer.innerHTML = '<button class="action-btn" id="btnShortcutsDone" style="padding:7px 18px;"><span>Done</span></button>';
-    backdrop.classList.remove('hide');
-    const doneBtn = document.getElementById('btnShortcutsDone');
-    if (doneBtn) doneBtn.onclick = () => backdrop.classList.add('hide');
+    const doneBtn = el('button', 'action-btn modal-btn-compact');
+    doneBtn.type = 'button';
+    doneBtn.id = 'btnShortcutsDone';
+    doneBtn.autofocus = true;
+    doneBtn.appendChild(el('span', null, 'Done'));
+    doneBtn.addEventListener('click', () => window.XMModal.close());
+
+    bodyEl.replaceChildren(list);
+    footerEl.replaceChildren(doneBtn);
+    window.XMModal.open('KEYBOARD SHORTCUTS');
   }
 
   function handleKeyDown(e) {
+    if (window.XMModal && window.XMModal.isOpen()) return;
     const isInput = isInputActive(e);
 
     if (e.key === 'Escape') {
-      const backdrop = document.getElementById('studioModalBackdrop');
-      if (backdrop && !backdrop.classList.contains('hide')) {
-        backdrop.classList.add('hide');
-        return;
-      }
       if (isInput && e.target && typeof e.target.blur === 'function') {
         e.target.blur();
-        return;
       }
       return;
     }

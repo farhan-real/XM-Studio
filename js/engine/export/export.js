@@ -19,7 +19,11 @@
 
   function updateFmtButtons(activeId) {
     [btnFmtMp3, btnFmtWav, btnFmtRaw].forEach((b) => {
-      if (b) b.classList.toggle('active', b.id === activeId);
+      if (b) {
+        const isActive = (b.id === activeId);
+        b.classList.toggle('active', isActive);
+        b.setAttribute('aria-pressed', String(isActive));
+      }
     });
   }
 

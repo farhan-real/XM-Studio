@@ -67,7 +67,12 @@ document.addEventListener('DOMContentLoaded', () => {
   function syncPlayModeUI(mode) {
     if (!window.XMQueue) throw new Error('XMQueue module is not available.');
     const active = mode ? mode : window.XMQueue.playMode;
-    document.querySelectorAll('.mode-switch-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === active));
+    document.querySelectorAll('.mode-switch-btn').forEach((b) => {
+      const isSelected = (b.dataset.mode === active);
+      b.classList.toggle('active', isSelected);
+      b.setAttribute('aria-checked', String(isSelected));
+      b.tabIndex = isSelected ? 0 : -1;
+    });
   }
   syncPlayModeUI();
 
@@ -79,11 +84,27 @@ document.addEventListener('DOMContentLoaded', () => {
         window.XMQueue.setPlayMode(btn.dataset.mode);
       }
     });
+    modeSwitchSlider.addEventListener('keydown', (e) => {
+      const btns = Array.from(modeSwitchSlider.querySelectorAll('.mode-switch-btn'));
+      const idx = btns.indexOf(e.target);
+      if (idx < 0) return;
+      let nextIdx = -1;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (idx + 1) % btns.length;
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') nextIdx = (idx - 1 + btns.length) % btns.length;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        if (!window.XMQueue) throw new Error('XMQueue module is missing when toggling playback mode.');
+        window.XMQueue.setPlayMode(btns[nextIdx].dataset.mode);
+        btns[nextIdx].focus();
+      }
+    });
   }
 
   function showMobileArchiveView() {
     btnToggleLeft.classList.add('active');
+    btnToggleLeft.setAttribute('aria-pressed', 'true');
     btnToggleRight.classList.remove('active');
+    btnToggleRight.setAttribute('aria-pressed', 'false');
     panelLeft.classList.remove('mobile-hide');
     dropZone.classList.remove('mobile-hide');
     dropZone.classList.add('mobile-mini');
@@ -96,7 +117,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function showMobilePlayerView() {
     btnToggleRight.classList.add('active');
+    btnToggleRight.setAttribute('aria-pressed', 'true');
     btnToggleLeft.classList.remove('active');
+    btnToggleLeft.setAttribute('aria-pressed', 'false');
     panelLeft.classList.add('mobile-hide');
     dropZone.classList.remove('mobile-hide', 'mobile-mini');
     if (window.XMVisualizer) {
@@ -130,12 +153,15 @@ document.addEventListener('DOMContentLoaded', () => {
       progressBar.disabled = true;
       timeTotal.textContent = '00:00';
       lastReportedTotalSec = -1;
+      progressBar.setAttribute('aria-valuetext', '00:00 of 00:00');
     } else {
       if (!window.XMAudio) throw new Error('XMAudio module is missing during resetTimeline.');
       const dur = window.XMAudio.getDuration();
       if (dur > 0 && isFinite(dur)) {
-        timeTotal.textContent = formatTime(dur);
+        const totalStr = formatTime(dur);
+        timeTotal.textContent = totalStr;
         progressBar.disabled = false;
+        progressBar.setAttribute('aria-valuetext', `00:00 of ${totalStr}`);
       }
     }
     const progressTrack = document.getElementById('readoutProgressTrack'), progressBarEl = document.getElementById('readoutProgressBar');
@@ -152,7 +178,12 @@ document.addEventListener('DOMContentLoaded', () => {
       progressBar.value = pct;
       progressBar.style.setProperty('--progress', `${pct}%`);
       const curSec = safeCur | 0, totSec = dur | 0;
-      if (curSec !== lastReportedSec) { lastReportedSec = curSec; timeCurrent.textContent = formatTime(safeCur); }
+      if (curSec !== lastReportedSec) {
+        lastReportedSec = curSec;
+        const curStr = formatTime(safeCur);
+        timeCurrent.textContent = curStr;
+        progressBar.setAttribute('aria-valuetext', `${curStr} of ${formatTime(dur)}`);
+      }
       if (totSec !== lastReportedTotalSec) { lastReportedTotalSec = totSec; timeTotal.textContent = formatTime(dur); }
     } else {
       const curSec = Math.max(0, cur) | 0;
@@ -175,6 +206,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (isPlaying) {
       svgPlay.classList.add('hide');
       svgPause.classList.remove('hide');
+      btnPlayPause.setAttribute('aria-label', 'Pause');
       if (!document.hidden) {
         startProgressLoop();
         if (window.XMVisualizer) window.XMVisualizer.wake(player);
@@ -182,6 +214,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       svgPlay.classList.remove('hide');
       svgPause.classList.add('hide');
+      btnPlayPause.setAttribute('aria-label', 'Play');
       stopProgressLoop();
       updateProgress();
       if (window.XMVisualizer) window.XMVisualizer.sleep();
@@ -256,6 +289,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!btnDeckFav) return;
     const isFav = isLoaded && window.XMPlaylist ? window.XMPlaylist.isFavorited(t.id) : false;
     btnDeckFav.classList.toggle('active', isFav);
+    btnDeckFav.setAttribute('aria-pressed', String(isFav));
     const svg = btnDeckFav.querySelector('svg');
     if (svg) {
       svg.setAttribute('fill', isFav ? 'var(--col-gold)' : 'none');
@@ -351,11 +385,20 @@ document.addEventListener('DOMContentLoaded', () => {
     setTimeout(() => { isSeeking = false; updateProgress(); }, 120);
   });
 
+  function syncVolumeReadout(v) {
+    const pct = `${Math.round(v * 100)}%`;
+    volPercent.textContent = pct;
+    volSlider.setAttribute('aria-valuetext', pct);
+    const isMuted = v <= 0;
+    btnMute.setAttribute('aria-pressed', String(isMuted));
+    btnMute.setAttribute('aria-label', isMuted ? 'Unmute Audio' : 'Mute Audio');
+  }
+
   volSlider.addEventListener('input', (e) => {
     const v = parseFloat(e.target.value);
     audioEl.volume = v;
     player.setVolume(v);
-    volPercent.textContent = `${Math.round(v * 100)}%`;
+    syncVolumeReadout(v);
     if (v > 0) prevVolume = v;
   });
 
@@ -366,7 +409,7 @@ document.addEventListener('DOMContentLoaded', () => {
     audioEl.volume = target;
     player.setVolume(target);
     volSlider.value = target;
-    volPercent.textContent = `${Math.round(target * 100)}%`;
+    syncVolumeReadout(target);
   });
 
   window.XMApp = {

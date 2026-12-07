@@ -224,21 +224,42 @@
   const customTracksList = document.getElementById('customTracksList');
   const customCountBadge = document.getElementById('customCountBadge');
 
+  const ICON_TRASH = [
+    ['polyline', { points: '3 6 5 6 21 6' }],
+    ['path', { d: 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' }]
+  ];
+
   async function renderCustomManagerList() {
     if (!customTracksList) return;
+    const { el, createIcon } = window.XMModal;
     const all = await getTracks();
     const tracks = all.filter(t => !t.isFolderTrack);
     if (customCountBadge) customCountBadge.textContent = `${tracks.length} ADDED`;
 
     if (tracks.length === 0) {
-      customTracksList.innerHTML = '<div class="library-empty-msg" style="padding:14px 8px;">No individual custom tracks uploaded yet. Click "+ Add Tracks" to upload.</div>';
+      customTracksList.replaceChildren(el('div', 'library-empty-msg library-empty-msg--compact', 'No individual custom tracks uploaded yet. Click "+ Add Tracks" to upload.'));
       return;
     }
 
-    customTracksList.innerHTML = tracks.map(track => {
+    const rows = tracks.map((track) => {
       const fmtClass = track.ext.toLowerCase() === 'flac' ? 'fmt-flac' : 'fmt-xm';
-      return `<div class="custom-track-item"><div class="custom-track-meta"><div class="custom-track-title">${track.title}</div><div class="custom-track-artist">${track.artist}</div></div><span class="fmt-badge ${fmtClass}">${track.ext}</span><button class="km-btn-icon btn-danger-text" data-del-id="${track.id}" title="Delete Custom Track"><svg viewBox="0 0 24 24" class="t-icon-xs"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></div>`;
-    }).join('');
+      const item = el('div', 'custom-track-item');
+      const meta = el('div', 'custom-track-meta');
+      meta.append(
+        el('div', 'custom-track-title', track.title),
+        el('div', 'custom-track-artist', track.artist)
+      );
+      const badge = el('span', `fmt-badge ${fmtClass}`, track.ext);
+      const delBtn = el('button', 'km-btn-icon btn-danger-text');
+      delBtn.type = 'button';
+      delBtn.setAttribute('data-del-id', track.id);
+      delBtn.title = 'Delete Custom Track';
+      delBtn.setAttribute('aria-label', `Delete ${track.title}`);
+      delBtn.appendChild(createIcon('t-icon-xs', ICON_TRASH));
+      item.append(meta, badge, delBtn);
+      return item;
+    });
+    customTracksList.replaceChildren(...rows);
   }
 
   if (customTracksList) {
@@ -285,8 +306,8 @@
 
   if (btnClearAllCustom) {
     btnClearAllCustom.addEventListener('click', () => {
-      if (!window.XMPlaylist) return;
-      window.XMPlaylist.showConfirm("CLEAR ALL CUSTOM MUSIC", "Remove all your custom added music from the Archive?", async () => {
+      if (!window.XMPlaylistUI) return;
+      window.XMPlaylistUI.showConfirm('CLEAR ALL CUSTOM MUSIC', 'Remove all your custom added music from the Archive?', async () => {
         const all = await getTracks();
         const db = await openDB();
         await new Promise((resolve, reject) => {

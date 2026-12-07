@@ -9,6 +9,7 @@
 }
 
 .panel-nav-btn {
+  position: relative;
   flex: 1;
   display: inline-flex;
   align-items: center;
@@ -25,6 +26,12 @@
 }
 
 .panel-nav-btn:hover { color: var(--text-secondary); }
+.panel-nav-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0;
+  border-block-end: 2px solid currentColor;
+}
 #tabArchive.active { background: var(--surface-elevated); border-color: rgba(34, 197, 94, 0.4); color: var(--accent); }
 #tabPlaylists.active { background: var(--surface-elevated); border-color: rgba(168, 85, 247, 0.4); color: var(--col-purple); }
 #tabFavorites.active { background: var(--surface-elevated); border-color: rgba(234, 179, 8, 0.4); color: var(--col-gold); }
@@ -138,7 +145,7 @@
 }
 
 .source-card-header { display: flex; justify-content: space-between; align-items: center; }
-.source-subtext { font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.35; }
+.source-subtext { font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.35; text-wrap: pretty; }
 .source-input-group { display: flex; flex-direction: column; gap: 6px; }
 .source-input-row { display: flex; gap: 6px; align-items: center; }
 
@@ -176,13 +183,16 @@
   contain-intrinsic-size: 0 42px;
 }
 
+.source-item-label { cursor: pointer; }
 .source-item-info, .custom-track-meta { flex: 1; min-width: 0; }
 .source-item-title, .custom-track-title { font-size: 0.78rem; font-weight: 700; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .source-item-sub, .custom-track-artist { font-size: 0.68rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .source-item-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .source-toggle { width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
 .source-status-msg { font-size: 0.70rem; color: var(--col-gold); font-family: var(--font-mono); }
-.library-empty-msg { text-align: center; padding: 24px 12px; color: var(--text-tertiary); font-size: 0.78rem; line-height: 1.4; }
+.library-empty-msg { text-align: center; padding: 24px 12px; color: var(--text-tertiary); font-size: 0.78rem; line-height: 1.4; text-wrap: pretty; }
+.library-empty-msg--compact { padding: 14px 8px; }
+.badge-inline-tag { font-size: 0.55rem; padding: 1px 4px; }
 
 #backupStatusBadge, #reposCountBadge {
   color: var(--col-gold);
@@ -196,36 +206,94 @@
   border: 1px solid rgba(34, 197, 94, 0.35);
 }
 
-/* Studio Modals */
-.studio-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(5, 7, 10, 0.86);
-  z-index: 120;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-}
-
-.studio-modal-card {
-  width: 100%;
+/* Studio Native Modal Dialog */
+dialog.studio-modal-card {
+  width: calc(100% - 32px);
   max-width: 520px;
+  max-height: 85dvh;
+  margin: auto;
   background: #12151b;
+  color: var(--text-primary);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   padding: 18px;
+  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.85);
+  contain: layout style;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.18s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.studio-modal-card {
+    transform: scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.studio-modal-card {
+    transition-duration: 0.08s;
+  }
+}
+
+dialog.studio-modal-card[open] {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.85);
-  max-height: 85vh;
-  contain: layout style;
+}
+
+dialog.studio-modal-card[open]:where(:not([data-closing])) {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.studio-modal-card[open]:where(:not([data-closing])) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.studio-modal-card[open]:where(:not([data-closing])) {
+    transform: scale(1);
+  }
+  @starting-style {
+    dialog.studio-modal-card[open]:where(:not([data-closing])) {
+      transform: scale(0.96);
+    }
+  }
+}
+
+dialog.studio-modal-card:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.studio-modal-card::backdrop {
+  background-color: rgba(5, 7, 10, 0);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  transition-property: background-color, display, overlay;
+  transition-duration: 0.18s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.studio-modal-card[open]:where(:not([data-closing]))::backdrop {
+  background-color: rgba(5, 7, 10, 0.86);
+}
+
+@starting-style {
+  dialog.studio-modal-card[open]:where(:not([data-closing]))::backdrop {
+    background-color: rgba(5, 7, 10, 0);
+  }
 }
 
 .modal-card-header { display: flex; justify-content: space-between; align-items: center; }
 .modal-card-body { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; flex: 1; }
 .modal-card-footer { display: flex; justify-content: flex-end; gap: 8px; }
+.modal-message { font-size: 0.82rem; color: var(--text-secondary); line-height: 1.4; text-wrap: pretty; }
+.modal-btn-compact { padding: 7px 18px; }
 
 .modal-input {
   width: 100%;
@@ -250,3 +318,18 @@
   gap: 8px;
 }
 .modal-collection-item:hover { background: var(--surface-elevated); }
+.modal-col-meta { flex: 1; min-width: 0; }
+.modal-col-title { font-size: 0.78rem; font-weight: 700; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal-col-artist { font-size: 0.70rem; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal-col-add { padding: 4px 8px; font-size: 0.65rem; flex: none; }
+.modal-pl-btn { width: 100%; justify-content: space-between; padding: 8px 12px; margin-bottom: 4px; }
+.modal-pl-count { color: var(--col-purple); }
+.shortcuts-list { display: flex; flex-direction: column; gap: 7px; padding: 4px 0; }
+.shortcut-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 8px; background: rgba(255, 255, 255, 0.03); border-radius: 4px; }
+.shortcut-label { font-size: 0.78rem; color: var(--text-secondary); }
+.shortcut-key { font-family: var(--font-mono); font-size: 0.70rem; color: var(--accent); font-weight: 700; }
+.shortcut-key--gold { color: var(--col-gold); }
+.shortcut-key--purple { color: var(--col-purple); }
+.shortcut-key--light { color: var(--text-primary); }
+.shortcut-key--rose { color: var(--col-rose); }
+.shortcut-key--muted { color: var(--text-tertiary); }

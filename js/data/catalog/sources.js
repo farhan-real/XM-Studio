@@ -49,15 +49,48 @@
   const folderCountBadge = document.getElementById('folderCountBadge');
   const folderStatusMsg = document.getElementById('folderStatusMsg');
 
+  const ICON_TRASH = [
+    ['polyline', { points: '3 6 5 6 21 6' }],
+    ['path', { d: 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' }]
+  ];
+
   function renderRemoteReposList() {
     if (!remoteReposList) return;
+    const { el, createIcon } = window.XMModal;
     const repos = getRepos();
     if (reposCountBadge) reposCountBadge.textContent = `${repos.filter(r => r.enabled).length} ACTIVE`;
-    remoteReposList.innerHTML = repos.map(repo => {
-      const tag = repo.isDefault ? '<span class="badge" style="font-size:0.55rem;padding:1px 4px;">DEFAULT</span>' : '';
-      const canDelete = !repo.isDefault;
-      return `<div class="source-item-row"><label class="source-item-info" style="cursor:pointer;"><div class="source-item-title">${repo.name} ${tag}</div><div class="source-item-sub">${repo.url}</div></label><div class="source-item-actions"><input type="checkbox" class="source-toggle" data-toggle-repo="${repo.id}" ${repo.enabled ? 'checked' : ''} title="Toggle active status" />${canDelete ? `<button class="km-btn-icon btn-danger-text" data-del-repo="${repo.id}" title="Remove repository"><svg viewBox="0 0 24 24" class="t-icon-xs"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>` : ''}</div></div>`;
-    }).join('');
+    const rows = repos.map((repo) => {
+      const row = el('div', 'source-item-row');
+      const label = el('label', 'source-item-info source-item-label');
+      const title = el('div', 'source-item-title', repo.name);
+      if (repo.isDefault) {
+        title.append(' ', el('span', 'badge badge-inline-tag', 'DEFAULT'));
+      }
+      label.append(title, el('div', 'source-item-sub', repo.url));
+
+      const actions = el('div', 'source-item-actions');
+      const toggle = el('input', 'source-toggle');
+      toggle.type = 'checkbox';
+      toggle.setAttribute('data-toggle-repo', repo.id);
+      toggle.checked = Boolean(repo.enabled);
+      toggle.title = 'Toggle active status';
+      toggle.setAttribute('aria-label', `Enable ${repo.name}`);
+      actions.appendChild(toggle);
+
+      if (!repo.isDefault) {
+        const delBtn = el('button', 'km-btn-icon btn-danger-text');
+        delBtn.type = 'button';
+        delBtn.setAttribute('data-del-repo', repo.id);
+        delBtn.title = 'Remove repository';
+        delBtn.setAttribute('aria-label', `Remove ${repo.name}`);
+        delBtn.appendChild(createIcon('t-icon-xs', ICON_TRASH));
+        actions.appendChild(delBtn);
+      }
+
+      row.append(label, actions);
+      return row;
+    });
+    remoteReposList.replaceChildren(...rows);
   }
 
   if (remoteReposList) {
@@ -86,15 +119,40 @@
 
   function renderFolderSourcesList() {
     if (!folderSourcesList) return;
+    const { el, createIcon } = window.XMModal;
     const folders = getFolderSources();
     if (folderCountBadge) folderCountBadge.textContent = `${folders.filter(f => f.enabled !== false).length} ACTIVE`;
     if (folders.length === 0) {
-      folderSourcesList.innerHTML = '<div class="library-empty-msg" style="padding:14px 8px;">No local folders mounted. Click "+ Add Local Folder" to select a folder.</div>';
+      folderSourcesList.replaceChildren(el('div', 'library-empty-msg library-empty-msg--compact', 'No local folders mounted. Click "+ Add Local Folder" to select a folder.'));
       return;
     }
-    folderSourcesList.innerHTML = folders.map(folder => {
-      return `<div class="source-item-row"><label class="source-item-info" style="cursor:pointer;"><div class="source-item-title">${folder.name}</div><div class="source-item-sub">${folder.trackCount} tracks &bull; ${new Date(folder.dateAdded).toLocaleDateString()}</div></label><div class="source-item-actions"><input type="checkbox" class="source-toggle" data-toggle-folder="${folder.id}" ${folder.enabled !== false ? 'checked' : ''} title="Toggle folder active status" /><button class="km-btn-icon btn-danger-text" data-del-folder="${folder.id}" title="Unmount local folder"><svg viewBox="0 0 24 24" class="t-icon-xs"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></div></div>`;
-    }).join('');
+    const rows = folders.map((folder) => {
+      const row = el('div', 'source-item-row');
+      const label = el('label', 'source-item-info source-item-label');
+      label.append(
+        el('div', 'source-item-title', folder.name),
+        el('div', 'source-item-sub', `${folder.trackCount} tracks • ${new Date(folder.dateAdded).toLocaleDateString()}`)
+      );
+      const actions = el('div', 'source-item-actions');
+      const toggle = el('input', 'source-toggle');
+      toggle.type = 'checkbox';
+      toggle.setAttribute('data-toggle-folder', folder.id);
+      toggle.checked = folder.enabled !== false;
+      toggle.title = 'Toggle folder active status';
+      toggle.setAttribute('aria-label', `Enable folder ${folder.name}`);
+
+      const delBtn = el('button', 'km-btn-icon btn-danger-text');
+      delBtn.type = 'button';
+      delBtn.setAttribute('data-del-folder', folder.id);
+      delBtn.title = 'Unmount local folder';
+      delBtn.setAttribute('aria-label', `Unmount folder ${folder.name}`);
+      delBtn.appendChild(createIcon('t-icon-xs', ICON_TRASH));
+
+      actions.append(toggle, delBtn);
+      row.append(label, actions);
+      return row;
+    });
+    folderSourcesList.replaceChildren(...rows);
   }
 
   if (folderSourcesList) {
@@ -245,7 +303,7 @@
   }
 
   if (btnAddRepo && inputNewRepoUrl) {
-    btnAddRepo.addEventListener('click', () => {
+    const addRepo = () => {
       const url = normalizeUrl(inputNewRepoUrl.value);
       const repos = getRepos();
       const hostname = new URL(url).hostname;
@@ -255,6 +313,13 @@
       inputNewRepoUrl.value = '';
       renderRemoteReposList();
       if (window.XMLibrary) window.XMLibrary.refreshArchive();
+    };
+    btnAddRepo.addEventListener('click', addRepo);
+    inputNewRepoUrl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (!e.isComposing && e.keyCode !== 229) addRepo();
+      }
     });
   }
 
@@ -282,8 +347,8 @@
 
   if (btnClearFolders) {
     btnClearFolders.addEventListener('click', () => {
-      if (!window.XMPlaylist) return;
-      window.XMPlaylist.showConfirm("CLEAR ALL FOLDERS", "Unmount and remove all local directory tracks from the Archive?", async () => {
+      if (!window.XMPlaylistUI) return;
+      window.XMPlaylistUI.showConfirm('CLEAR ALL FOLDERS', 'Unmount and remove all local directory tracks from the Archive?', async () => {
         if (window.XMCustom && window.XMCustom.clearAllFolderTracks) {
           await window.XMCustom.clearAllFolderTracks();
         }
