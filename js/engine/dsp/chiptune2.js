@@ -34,6 +34,7 @@
     this.currentMetadata = null;
     this.cachedDuration = 0;
     this.currentPosition = 0;
+    this.lastPosContextTime = 0;
     this.repeatCount = -1;
     this.handlers = {};
     this.pendingLoadCallback = null;
@@ -51,9 +52,12 @@
       try {
         await this.context.audioWorklet.addModule('js/engine/workers/worklet.js');
         this.workletNode = new AudioWorkletNode(this.context, 'xm-audio-worklet', {
-          numberOfInputs: 0,
+          numberOfInputs: 1,
           numberOfOutputs: 1,
-          outputChannelCount: [2]
+          outputChannelCount: [2],
+          channelCount: 2,
+          channelCountMode: 'explicit',
+          channelInterpretation: 'speakers'
         });
         this.workletNode.paused = true;
         this.workletNode.connect(this.workletGain);
@@ -62,12 +66,16 @@
           if (!e.data) return;
           if (e.data.type === 'position') {
             this.currentPosition = e.data.position;
+            this.lastPosContextTime = (typeof e.data.contextTime === 'number') ? e.data.contextTime : this.context.currentTime;
+          } else if (e.data.type === 'capture-complete' || e.data.type === 'capture-aborted') {
+            this.fireEvent('onCapture', e.data);
           } else if (e.data.type === 'ended') {
             if (this.currentPlayingNode) {
               this.currentPlayingNode.paused = true;
               this.currentPlayingNode = null;
             }
             this.currentPosition = 0;
+            this.lastPosContextTime = 0;
             this.fireEvent('onEnded');
           }
         };
@@ -229,6 +237,7 @@
     }
 
     this.currentPosition = 0;
+    this.lastPosContextTime = this.context.currentTime;
     this.workletGain.gain.cancelScheduledValues(this.context.currentTime);
     this.workletGain.gain.setValueAtTime(1.0, this.context.currentTime);
     this.workletNode.port.postMessage({ type: 'flush', position: 0 });
@@ -253,6 +262,7 @@
       this.currentPlayingNode = null;
     }
     this.currentPosition = 0;
+    this.lastPosContextTime = 0;
     this.fireEvent('onStop');
   };
 
@@ -270,6 +280,7 @@
     this.currentMetadata = null;
     this.cachedDuration = 0;
     this.currentPosition = 0;
+    this.lastPosContextTime = 0;
     this.fireEvent('onStop');
   };
 
@@ -277,6 +288,12 @@
     if (!this.currentPlayingNode) return false;
     this.unlock();
     const willPause = !this.currentPlayingNode.paused;
+    if (willPause) {
+      this.currentPosition = this.getPosition();
+      this.lastPosContextTime = 0;
+    } else {
+      this.lastPosContextTime = this.context.currentTime;
+    }
     this.currentPlayingNode.paused = willPause;
 
     if (willPause) {
@@ -292,12 +309,17 @@
   ChiptuneJsPlayer.prototype.seek = function(seconds) {
     if (typeof seconds !== 'number' || !isFinite(seconds) || seconds < 0) throw new Error(`Invalid seek time: ${seconds}`);
     this.currentPosition = seconds;
+    this.lastPosContextTime = (this.currentPlayingNode && !this.currentPlayingNode.paused) ? this.context.currentTime : 0;
     if (this.workletNode) this.workletNode.port.postMessage({ type: 'seek', position: seconds });
     if (this.dspWorker) this.dspWorker.postMessage({ action: 'seek', seconds });
   };
 
   ChiptuneJsPlayer.prototype.getPosition = function() {
-    return (isFinite(this.currentPosition) && this.currentPosition >= 0) ? this.currentPosition : 0;
+    let pos = (isFinite(this.currentPosition) && this.currentPosition >= 0) ? this.currentPosition : 0;
+    if (this.currentPlayingNode && !this.currentPlayingNode.paused && this.lastPosContextTime > 0 && this.context) {
+      pos += Math.max(0, this.context.currentTime - this.lastPosContextTime);
+    }
+    return pos;
   };
 
   ChiptuneJsPlayer.prototype.duration = function() {

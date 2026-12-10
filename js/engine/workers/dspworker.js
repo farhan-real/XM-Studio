@@ -5,7 +5,7 @@
 importScripts('openmpt.js');
 
 let openmpt = null, directPort = null, sampleRate = 0, modulePtr = 0, isPlaying = false;
-let repeatCount = -1, leftBufferPtr = 0, rightBufferPtr = 0, renderedFrames = 0, activeLoadId = 0;
+let repeatCount = -1, leftBufferPtr = 0, rightBufferPtr = 0, renderedFrames = 0, activeLoadId = 0, moduleDuration = 0;
 const CHUNK_FRAMES = 4096;
 
 function ensureScratchBuffers() {
@@ -23,6 +23,7 @@ function ensureScratchBuffers() {
 function freeModule() {
   isPlaying = false;
   renderedFrames = 0;
+  moduleDuration = 0;
   if (modulePtr && openmpt) {
     openmpt._openmpt_module_destroy(modulePtr);
     modulePtr = 0;
@@ -33,7 +34,14 @@ function renderAndSendChunk() {
   if (!isPlaying || !modulePtr || !directPort || !openmpt) return;
   ensureScratchBuffers();
 
-  const chunkPos = renderedFrames / sampleRate;
+  let chunkPos = renderedFrames / sampleRate;
+  if (repeatCount !== 0 && moduleDuration > 0 && chunkPos >= moduleDuration) {
+    const modPos = openmpt._openmpt_module_get_position_seconds(modulePtr);
+    if (isFinite(modPos) && modPos < chunkPos - 0.5) {
+      renderedFrames = Math.round(modPos * sampleRate);
+      chunkPos = renderedFrames / sampleRate;
+    }
+  }
   const actual = openmpt._openmpt_module_read_float_stereo(modulePtr, sampleRate, CHUNK_FRAMES, leftBufferPtr, rightBufferPtr);
 
   if (actual === 0) {
@@ -85,6 +93,7 @@ self.onmessage = function(e) {
       openmpt = mod;
       const created = XMOpenMpt.createModule(mod, data.buffer, repeatCount);
       modulePtr = created.modulePtr;
+      moduleDuration = (created.meta && typeof created.meta.duration === 'number') ? created.meta.duration : 0;
       renderedFrames = 0;
       self.postMessage({ type: 'metadata', loadId: loadId, meta: created.meta });
     }).catch((err) => {

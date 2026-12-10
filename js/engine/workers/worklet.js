@@ -20,6 +20,11 @@ class XMAudioWorkletProcessor extends AudioWorkletProcessor {
     this.processTick = 0;
     this.pendingChunks = 0;
     this.underrunTicks = 0;
+    this.wHistLen = 8192;
+    this.wHist = new Float32Array(8192);
+    this.wHistWrite = 0;
+    this.wHistFilled = 0;
+    this.cap = null;
 
     this.port.onmessage = (e) => {
       const data = e.data;
@@ -37,6 +42,10 @@ class XMAudioWorkletProcessor extends AudioWorkletProcessor {
         if (typeof data.position === 'number') {
           this.currentPosition = data.position;
         }
+      } else if (data.type === 'start-capture') {
+        this.cap = { state: 1, wait: 0, firstSig: -1, hist: null, n: null, w: null, idx: 0 };
+      } else if (data.type === 'cancel-capture') {
+        this.cap = null;
       }
     };
   }
@@ -104,6 +113,91 @@ class XMAudioWorkletProcessor extends AudioWorkletProcessor {
     this.isEos = false;
     this.pendingChunks = 0;
     this.underrunTicks = 0;
+    this.wHistWrite = 0;
+    this.wHistFilled = 0;
+    if (this.cap) {
+      this.cap = null;
+      this.port.postMessage({ type: 'capture-aborted' });
+    }
+  }
+
+  emitCaptureComplete(sr) {
+    const cap = this.cap;
+    const futMax = 12288;
+    const futTemp = new Float32Array(futMax);
+    let futCount = 0, rIdx = this.ringHead, rOff = this.readOffset;
+    for (let c = 0; c < this.ringCount && futCount < futMax; c++) {
+      const cL = this.leftRing[rIdx], cR = this.rightRing[rIdx];
+      const take = Math.min(cL.length - rOff, futMax - futCount);
+      for (let i = 0; i < take; i++) futTemp[futCount + i] = 0.5 * (cL[rOff + i] + cR[rOff + i]);
+      futCount += take;
+      rIdx = (rIdx + 1) % this.ringCap;
+      rOff = 0;
+    }
+    const histLen = cap.hist.length;
+    const wAll = new Float32Array(histLen + 4096 + futCount);
+    wAll.set(cap.hist, 0);
+    wAll.set(cap.w, histLen);
+    if (futCount > 0) wAll.set(futTemp.subarray(0, futCount), histLen + 4096);
+    const nBuf = cap.n;
+    const firstSignalTime = cap.firstSig;
+    this.cap = null;
+    this.port.postMessage({
+      type: 'capture-complete',
+      nBuf: nBuf.buffer,
+      wBuf: wAll.buffer,
+      histLen,
+      firstSignalTime,
+      sampleRate: sr
+    }, [nBuf.buffer, wAll.buffer]);
+  }
+
+  processCapture(inputs, outL, outR, framesNeeded, sr) {
+    const cap = this.cap;
+    if (cap) {
+      const in0 = inputs[0];
+      const inL = (in0 && in0.length > 0) ? in0[0] : null;
+      const inR = (in0 && in0.length > 1) ? in0[1] : inL;
+      if (cap.state === 1) {
+        let hasSig = false;
+        if (inL) {
+          for (let i = 0; i < inL.length; i++) {
+            if (inL[i] > 1e-4 || inL[i] < -1e-4) { hasSig = true; break; }
+          }
+        }
+        if (hasSig && cap.firstSig < 0) cap.firstSig = currentTime;
+        cap.wait += framesNeeded;
+        if (hasSig || cap.wait >= 12000) {
+          const hCount = this.wHistFilled;
+          const histCopy = new Float32Array(hCount);
+          if (hCount > 0) {
+            const startIdx = (this.wHistWrite - hCount + this.wHistLen) % this.wHistLen;
+            const firstPart = Math.min(hCount, this.wHistLen - startIdx);
+            histCopy.set(this.wHist.subarray(startIdx, startIdx + firstPart), 0);
+            if (firstPart < hCount) histCopy.set(this.wHist.subarray(0, hCount - firstPart), firstPart);
+          }
+          cap.hist = histCopy;
+          cap.n = new Float32Array(4096);
+          cap.w = new Float32Array(4096);
+          if (cap.firstSig < 0) cap.firstSig = currentTime;
+          cap.state = 2;
+        }
+      }
+      if (cap.state === 2) {
+        const take = Math.min(framesNeeded, 4096 - cap.idx);
+        for (let i = 0; i < take; i++) {
+          cap.w[cap.idx + i] = outR ? 0.5 * (outL[i] + outR[i]) : outL[i];
+          cap.n[cap.idx + i] = (inL && i < inL.length) ? (inR ? 0.5 * (inL[i] + inR[i]) : inL[i]) : 0;
+        }
+        cap.idx += take;
+        if (cap.idx >= 4096) this.emitCaptureComplete(sr);
+      }
+    }
+    for (let i = 0; i < framesNeeded; i++) {
+      this.wHist[this.wHistWrite] = outR ? 0.5 * (outL[i] + outR[i]) : outL[i];
+      this.wHistWrite = (this.wHistWrite + 1) % this.wHistLen;
+    }
+    this.wHistFilled = Math.min(this.wHistLen, this.wHistFilled + framesNeeded);
   }
 
   process(inputs, outputs) {
@@ -116,6 +210,10 @@ class XMAudioWorkletProcessor extends AudioWorkletProcessor {
     const framesNeeded = outL.length;
 
     if (this.isPaused || this.ringCount === 0) {
+      if (this.cap && this.cap.state === 2) {
+        this.cap = null;
+        this.port.postMessage({ type: 'capture-aborted' });
+      }
       outL.fill(0);
       if (outR) outR.fill(0);
       if (this.isEos && this.ringCount === 0 && !this.isPaused) {
@@ -173,9 +271,11 @@ class XMAudioWorkletProcessor extends AudioWorkletProcessor {
       if (outR) outR.subarray(framesWritten).fill(0);
     }
 
+    this.processCapture(inputs, outL, outR, framesNeeded, sr);
+
     this.processTick = (this.processTick + 1) || 1;
-    if (this.processTick % 8 === 0) {
-      this.port.postMessage({ type: 'position', position: this.currentPosition });
+    if (this.processTick % 4 === 0) {
+      this.port.postMessage({ type: 'position', position: this.currentPosition, contextTime: currentTime });
     }
 
     return true;

@@ -8,10 +8,9 @@
 
   let currentRawBuffer = null, currentAudioBlob = null, currentAudioSrc = '';
   let activeObjectUrl = null, currentExt = '', isNativeStream = false;
-  let nativeAudioSource = null, nativeGainNode = null;
   let activeTitle = 'No Module Loaded', activeArtist = '', activeDuration = 0;
   let activeEngine = 'NONE', activeChannels = '--';
-  let currentTrackItem = null, currentLoadId = 0, isHandoffPending = false;
+  let currentTrackItem = null, currentLoadId = 0;
 
   function unlockOnGesture() {
     if (player && player.unlock) player.unlock();
@@ -28,15 +27,9 @@
     }
   }
 
-  function connectNativeSource() {
-    if (!player.context) return;
-    if (audioEl.crossOrigin !== 'anonymous') audioEl.crossOrigin = 'anonymous';
-    if (!nativeAudioSource) {
-      nativeAudioSource = player.context.createMediaElementSource(audioEl);
-      nativeGainNode = player.context.createGain();
-      nativeGainNode.connect(player.gainNode);
-      nativeAudioSource.connect(nativeGainNode);
-    }
+  function prepareDirectNative() {
+    if (!window.XMHandoff) throw new Error('XMHandoff module is not loaded.');
+    window.XMHandoff.prepareDirect(player, audioEl);
   }
 
   function updateDocumentTitle(playing) {
@@ -61,7 +54,8 @@
   function getPosition() {
     if (isNativeStream) {
       const ct = audioEl.currentTime;
-      return (ct && !isNaN(ct) && isFinite(ct)) ? Math.max(0, ct) : 0;
+      const delay = window.XMHandoff ? window.XMHandoff.getActiveDelay() : 0;
+      return (ct && !isNaN(ct) && isFinite(ct)) ? Math.max(0, ct - delay) : 0;
     }
     const p = player.getPosition ? player.getPosition() : 0;
     return (isFinite(p) && p >= 0) ? p : 0;
@@ -102,6 +96,7 @@
   function setPaused(wantPaused) {
     player.unlock();
     if (wantPaused) {
+      if (window.XMHandoff && window.XMHandoff.isPending) window.XMHandoff.cancel(player, audioEl);
       audioEl.pause();
       if (!isNativeStream && player.currentPlayingNode && !player.currentPlayingNode.paused) player.togglePause();
       notifyPlayState(false);
@@ -130,7 +125,7 @@
   function togglePlayPause() { setPaused(isPlaying()); }
 
   function stopPlayback() {
-    isHandoffPending = false;
+    if (window.XMHandoff) window.XMHandoff.cancel(player, audioEl);
     audioEl.pause();
     safeSeekAudio(audioEl, 0);
     player.stop();
@@ -141,8 +136,28 @@
 
   function seekTo(targetSec) {
     const s = Math.max(0, Number(targetSec));
-    if (isNativeStream) safeSeekAudio(audioEl, s);
-    else { player.seek(s); safeSeekAudio(audioEl, s); }
+    if (window.XMHandoff && window.XMHandoff.isPending) {
+      window.XMHandoff.cancel(player, audioEl);
+      if (currentAudioBlob && activeObjectUrl) {
+        prepareDirectNative();
+        audioEl.src = activeObjectUrl;
+        audioEl.loop = window.XMQueue ? window.XMQueue.isLooping : false;
+        isNativeStream = true;
+        player.stop();
+        safeSeekAudio(audioEl, s);
+        playNativeElement('Seek Playback Error');
+        if (window.XMApp && window.XMApp.setPlaybackStatus) window.XMApp.setPlaybackStatus('loaded');
+        if (window.XMBackground && window.XMBackground.updatePositionState) window.XMBackground.updatePositionState();
+        return;
+      }
+    }
+    if (isNativeStream) {
+      if (window.XMHandoff) window.XMHandoff.resetDelay(player);
+      safeSeekAudio(audioEl, s);
+    } else {
+      player.seek(s);
+      safeSeekAudio(audioEl, s);
+    }
     if (window.XMBackground && window.XMBackground.updatePositionState) window.XMBackground.updatePositionState();
   }
 
@@ -169,7 +184,7 @@
 
   function unload() {
     currentLoadId++;
-    isHandoffPending = false;
+    if (window.XMHandoff) window.XMHandoff.cancel(player, audioEl);
     try {
       if (window.AudioCompiler && window.AudioCompiler.cancel) window.AudioCompiler.cancel();
       if (window.XMExport && window.XMExport.cancelExport) window.XMExport.cancelExport();
@@ -178,7 +193,7 @@
       safeSeekAudio(audioEl, 0);
       audioEl.removeAttribute('src');
       audioEl.load();
-      if (nativeGainNode && player.context) nativeGainNode.gain.setValueAtTime(1.0, player.context.currentTime);
+      if (window.XMHandoff) window.XMHandoff.resetDelay(player);
       if (player.workletGain && player.context) player.workletGain.gain.setValueAtTime(1.0, player.context.currentTime);
       if (window.XMBackground && window.XMBackground.releaseCarrier) window.XMBackground.releaseCarrier();
       if (window.XMBackground && window.XMBackground.clearMetadata) window.XMBackground.clearMetadata();
@@ -251,104 +266,40 @@
     if (visData && window.XMVisualizer && window.XMVisualizer.setVisualizerCache) window.XMVisualizer.setVisualizerCache(visData, visFps);
 
     const wasPlaying = isPlaying(), curPos = getPosition();
+    const isLooping = window.XMQueue ? window.XMQueue.isLooping : false;
     revokeActiveObjectUrl();
     activeObjectUrl = URL.createObjectURL(blob);
-    connectNativeSource();
 
-    if (!wasPlaying) {
-      audioEl.pause();
-      audioEl.src = activeObjectUrl;
-      audioEl.loop = window.XMQueue ? window.XMQueue.isLooping : false;
-      if (nativeGainNode && player.context) {
-        nativeGainNode.gain.cancelScheduledValues(player.context.currentTime);
-        nativeGainNode.gain.setValueAtTime(1.0, player.context.currentTime);
+    window.XMHandoff.start({
+      player,
+      audioEl,
+      objectUrl: activeObjectUrl,
+      format,
+      duration: activeDuration,
+      isPlaying: wasPlaying,
+      curPos,
+      isLooping,
+      onComplete: () => {
+        isNativeStream = true;
+        notifyPlayState(wasPlaying);
+        if (window.XMApp) {
+          if (window.XMApp.setPlaybackStatus) window.XMApp.setPlaybackStatus('loaded');
+          if (window.XMApp.setCompileStatus) window.XMApp.setCompileStatus('ready');
+          if (activeDuration > 0) window.XMApp.updateDuration(activeDuration);
+          const trackNum = window.XMQueue ? window.XMQueue.getTrackNum() : 1;
+          if (window.XMApp.updateTrackUI) window.XMApp.updateTrackUI(activeTitle, activeArtist, activeEngine, activeChannels, true, trackNum);
+        }
+        if (wasPlaying && window.XMBackground) {
+          window.XMBackground.updateMetadata(activeTitle, activeArtist);
+          window.XMBackground.updatePositionState();
+        }
       }
-      audioEl.load();
-      safeSeekAudio(audioEl, curPos);
-      isNativeStream = true;
-      player.stop();
-      notifyPlayState(false);
-      if (window.XMApp) {
-        if (window.XMApp.setPlaybackStatus) window.XMApp.setPlaybackStatus('loaded');
-        if (window.XMApp.setCompileStatus) window.XMApp.setCompileStatus('ready');
-        if (window.XMApp.updateTrackUI) window.XMApp.updateTrackUI(activeTitle, activeArtist, activeEngine, activeChannels, true, window.XMQueue ? window.XMQueue.getTrackNum() : 1);
-      }
-      return;
-    }
-
-    isHandoffPending = true;
-    const ctx = player.context, nowStart = ctx.currentTime;
-    if (nativeGainNode) {
-      nativeGainNode.gain.cancelScheduledValues(nowStart);
-      nativeGainNode.gain.setValueAtTime(0.0, nowStart);
-    }
-
-    audioEl.pause();
-    audioEl.src = activeObjectUrl;
-    audioEl.loop = window.XMQueue ? window.XMQueue.isLooping : false;
-    audioEl.load();
-
-    const performHandoff = () => {
-      if (!isHandoffPending) return;
-      const isMp3 = format.toLowerCase() === 'mp3';
-      const ENCODER_DELAY = isMp3 ? 0.011 : 0.0, PLAY_START_LEAD = 0.034;
-      const targetPos = Math.min(activeDuration, player.getPosition() + ENCODER_DELAY + PLAY_START_LEAD);
-      safeSeekAudio(audioEl, targetPos);
-
-      const onSeeked = () => {
-        if (!isHandoffPending) return;
-        const onPlaying = () => {
-          if (!isHandoffPending) return;
-          const now = ctx.currentTime, FADE_SEC = 0.015;
-          if (player.workletGain) {
-            player.workletGain.gain.cancelScheduledValues(now);
-            player.workletGain.gain.setValueAtTime(player.workletGain.gain.value, now);
-            player.workletGain.gain.linearRampToValueAtTime(0.0, now + FADE_SEC);
-          }
-          if (nativeGainNode) {
-            nativeGainNode.gain.cancelScheduledValues(now);
-            nativeGainNode.gain.setValueAtTime(0.0, now);
-            nativeGainNode.gain.linearRampToValueAtTime(1.0, now + FADE_SEC);
-          }
-
-          setTimeout(() => {
-            if (!isHandoffPending) return;
-            isHandoffPending = false;
-            isNativeStream = true;
-            player.stop();
-            notifyPlayState(true);
-            if (window.XMApp && window.XMApp.setPlaybackStatus) window.XMApp.setPlaybackStatus('loaded');
-            if (window.XMApp && window.XMApp.setCompileStatus) window.XMApp.setCompileStatus('ready');
-            if (window.XMBackground) {
-              window.XMBackground.updateMetadata(activeTitle, activeArtist);
-              window.XMBackground.updatePositionState();
-            }
-            if (window.XMApp && activeDuration > 0) window.XMApp.updateDuration(activeDuration);
-            const trackNum = window.XMQueue ? window.XMQueue.getTrackNum() : 1;
-            if (window.XMApp && window.XMApp.updateTrackUI) window.XMApp.updateTrackUI(activeTitle, activeArtist, activeEngine, activeChannels, true, trackNum);
-          }, 25);
-        };
-        audioEl.addEventListener('playing', onPlaying, { once: true });
-        audioEl.play().catch((err) => {
-          console.error('[XMAudio]', err);
-          isHandoffPending = false;
-          audioEl.removeEventListener('playing', onPlaying);
-          if (player.workletGain) {
-            player.workletGain.gain.cancelScheduledValues(ctx.currentTime);
-            player.workletGain.gain.setValueAtTime(1.0, ctx.currentTime);
-          }
-        });
-      };
-      audioEl.addEventListener('seeked', onSeeked, { once: true });
-    };
-
-    if (audioEl.readyState >= 1) performHandoff();
-    else audioEl.addEventListener('loadedmetadata', performHandoff, { once: true });
+    });
   }
 
   function loadTrack(fileOrUrl, fallbackName, trackItemRef, queue, queueIdx) {
     const loadId = ++currentLoadId;
-    isHandoffPending = false;
+    if (window.XMHandoff) window.XMHandoff.cancel(player, audioEl);
     const extMatch = fallbackName ? fallbackName.toLowerCase().match(/\.[a-z0-9]+$/) : null;
     const parsedExt = extMatch ? extMatch[0].replace('.', '').toLowerCase() : '';
     const itemExt = trackItemRef && trackItemRef.ext ? String(trackItemRef.ext).replace(/^\./, '').toLowerCase() : '';
@@ -421,8 +372,7 @@
         audioEl.src = activeObjectUrl;
         safeSeekAudio(audioEl, 0);
         audioEl.loop = window.XMQueue ? window.XMQueue.isLooping : false;
-        connectNativeSource();
-        if (nativeGainNode && player.context) nativeGainNode.gain.setValueAtTime(1.0, player.context.currentTime);
+        prepareDirectNative();
         if (cached.visData && window.XMVisualizer && window.XMVisualizer.setVisualizerCache) window.XMVisualizer.setVisualizerCache(cached.visData, cached.visFps);
         if (window.XMBackground) {
           window.XMBackground.updateMetadata(targetTitle, targetArtist);
@@ -447,8 +397,7 @@
       audioEl.src = activeObjectUrl ? activeObjectUrl : fileOrUrl;
       safeSeekAudio(audioEl, 0);
       audioEl.loop = window.XMQueue ? window.XMQueue.isLooping : false;
-      connectNativeSource();
-      if (nativeGainNode && player.context) nativeGainNode.gain.setValueAtTime(1.0, player.context.currentTime);
+      prepareDirectNative();
       if (window.XMBackground) {
         window.XMBackground.updateMetadata(targetTitle, targetArtist);
         window.XMBackground.setPlaybackState(true);
@@ -463,7 +412,7 @@
     }
 
     isNativeStream = false;
-    connectNativeSource();
+    prepareDirectNative();
     if (window.XMBackground) {
       window.XMBackground.mountCarrier(180, 0, true);
       window.XMBackground.updateMetadata(targetTitle, targetArtist);
