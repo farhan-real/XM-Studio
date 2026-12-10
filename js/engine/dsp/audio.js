@@ -30,6 +30,7 @@
 
   function connectNativeSource() {
     if (!player.context) return;
+    if (audioEl.crossOrigin !== 'anonymous') audioEl.crossOrigin = 'anonymous';
     if (!nativeAudioSource) {
       nativeAudioSource = player.context.createMediaElementSource(audioEl);
       nativeGainNode = player.context.createGain();
@@ -88,6 +89,7 @@
   }
 
   function playNativeElement(errorPrefix) {
+    player.unlock();
     audioEl.play().then(() => notifyPlayState(true)).catch((err) => {
       if (err && err.name === 'AbortError') return;
       console.error('[XMAudio]', err);
