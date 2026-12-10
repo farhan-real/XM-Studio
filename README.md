@@ -108,8 +108,6 @@ flowchart LR
     HP --> AN["AnalyserNode<br/>64-Point FFT"]
     AN --> SPK["Audio Output<br/>Speakers"]
   end
-
-  Inputs --> Mix --> Out
 ```
 
 * **Zero Main-Thread Synthesis:** 100% of OpenMPT audio generation runs in dspworker.js and worklet.js over a zero-copy MessagePort at 48,000 Hz with interactive latency hints, eliminating ScriptProcessorNode deprecation warnings and main-thread audio stalls.
@@ -142,11 +140,11 @@ flowchart LR
 
   subgraph Storage ["3. IDB Cache"]
     direction TB
-    ENC --> BLOB[("compiled_songs<br/>Audio Blob")]
-    FFT --> META[("compiled_meta<br/>visData + Specs")]
+    ENC -->|MP3 / WAV| BLOB[("compiled_songs<br/>Audio Blob")]
+    FFT -->|28-Band FFT| META[("compiled_meta<br/>visData + Specs")]
   end
 
-  Input --> Worker --> Storage
+  RAW -->|Transfer| MPT
 ```
 
 * **Warm Worker Pool:** compiler.js keeps a single initialized Web Worker alive across active and lookahead renders with jobId fencing, eliminating ~1.7 MB of WASM re-parsing between songs while aborting instantly on user skips.
@@ -193,7 +191,7 @@ flowchart LR
     COM --> QTA["Quota Manager<br/>35 Global / 10 PL"]
   end
 
-  Queue --> Gate --> Exec
+  T1 & T2 --> PWR
 ```
 
 * **Split Metadata & Blob Stores:** cache.js stores lightweight ~200-byte records in compiled_meta and binary payloads in compiled_songs. Startup cache pruning and LRU timestamp updates query only metadata, avoiding deserializing up to 210 MB of audio blobs into memory.
