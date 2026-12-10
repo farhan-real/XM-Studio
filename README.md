@@ -316,33 +316,59 @@ Open `http://localhost:8080` in your web browser.
 
 ## Downloading Core Dependencies Separately
 
-XM-Studio relies on WebAssembly binaries hosted externally due to file size. Run the following commands in the project root directory to fetch and prepare all four required WASM assets into `js/`:
+XM-Studio relies on WebAssembly binaries hosted externally due to file size. Run the following commands in the project root directory to fetch all four core assets into `js/`:
 
 ```bash
 # Download WasmMediaEncoder wrapper and LAME MP3 WASM binary
 curl -fsSL -o js/lamewasm.js https://cdn.jsdelivr.net/npm/wasm-media-encoders@0.7.0/dist/umd/WasmMediaEncoder.min.js
 curl -fsSL -o js/mp3.wasm https://cdn.jsdelivr.net/npm/wasm-media-encoders@0.7.0/wasm/mp3.wasm
 
-# Download libopenmpt 0.8.9 WASM+SIMD and wrap for classic Web Workers
-curl -fsSL https://cdn.jsdelivr.net/npm/chiptune3/libopenmpt.worklet.js | node -e "const fs=require('fs'),s=fs.readFileSync(0,'utf8').replace(/import\.meta\.url/g,'self.location.href').replace(/export\s+default\s+libopenmpt;\s*$/,'');fs.writeFileSync('js/libopenmptsimd.js','(function(self){\n'+s+'\nself.createOpenMptSimd=libopenmpt;\n})(self);\n')"
-
-# Download baseline non-SIMD libopenmpt WASM fallback and wrap for classic Web Workers
-curl -fsSL https://cdn.jsdelivr.net/npm/@audio/decode-mod/src/mod.wasm.js | node -e "const fs=require('fs'),s=fs.readFileSync(0,'utf8').replace(/import\.meta\.url/g,'self.location.href').replace(/export\s+default\s+createMod;\s*$/,'');fs.writeFileSync('js/libopenmptwasm.js','(function(self){\n'+s+'\nself.createOpenMptWasm=createMod;\n})(self);\n')"
+# Download libopenmpt 0.8.9 WASM+SIMD and baseline WASM fallback
+curl -fsSL -o js/libopenmptsimd.js https://cdn.jsdelivr.net/npm/chiptune3/libopenmpt.worklet.js
+curl -fsSL -o js/libopenmptwasm.js https://cdn.jsdelivr.net/npm/@audio/decode-mod/src/mod.wasm.js
 ```
 
 ### Windows (PowerShell) Alternative
 
 ```powershell
-$u = New-Object System.Text.UTF8Encoding $false
 $jsDir = (Resolve-Path "js").Path
 Invoke-WebRequest -UseBasicParsing -Uri "https://cdn.jsdelivr.net/npm/wasm-media-encoders@0.7.0/dist/umd/WasmMediaEncoder.min.js" -OutFile (Join-Path $jsDir "lamewasm.js")
 Invoke-WebRequest -UseBasicParsing -Uri "https://cdn.jsdelivr.net/npm/wasm-media-encoders@0.7.0/wasm/mp3.wasm" -OutFile (Join-Path $jsDir "mp3.wasm")
+Invoke-WebRequest -UseBasicParsing -Uri "https://cdn.jsdelivr.net/npm/chiptune3/libopenmpt.worklet.js" -OutFile (Join-Path $jsDir "libopenmptsimd.js")
+Invoke-WebRequest -UseBasicParsing -Uri "https://cdn.jsdelivr.net/npm/@audio/decode-mod/src/mod.wasm.js" -OutFile (Join-Path $jsDir "libopenmptwasm.js")
+```
 
-$simd = ((Invoke-WebRequest -UseBasicParsing -Uri "https://cdn.jsdelivr.net/npm/chiptune3/libopenmpt.worklet.js").Content -replace 'import\.meta\.url', 'self.location.href') -replace 'export\s+default\s+libopenmpt;\s*$', ''
-[IO.File]::WriteAllText((Join-Path $jsDir "libopenmptsimd.js"), "(function(self){`n$simd`nself.createOpenMptSimd = libopenmpt;`n})(self);`n", $u)
+### Optional: Wrap for Classic Web Workers (Used in This Project)
 
-$wasm = ((Invoke-WebRequest -UseBasicParsing -Uri "https://cdn.jsdelivr.net/npm/@audio/decode-mod/src/mod.wasm.js").Content -replace 'import\.meta\.url', 'self.location.href') -replace 'export\s+default\s+createMod;\s*$', ''
-[IO.File]::WriteAllText((Join-Path $jsDir "libopenmptwasm.js"), "(function(self){`n$wasm`nself.createOpenMptWasm = createMod;`n})(self);`n", $u)
+XM-Studio uses this classic Web Worker wrap in `js/libopenmptsimd.js` and `js/libopenmptwasm.js`.
+
+Upstream `chiptune3` and `@audio/decode-mod` ship as **ES Modules**, whereas `dspworker.js` and `worker.js` run as **classic Web Workers** (`new Worker(...)` using `importScripts()`). Loading the raw ES modules via `importScripts()` throws `SyntaxError` on `export default ...;` and `import.meta.url`.
+
+Wrapping each file in an IIFE `(function(self){ ... })(self);` replaces `import.meta.url` with `self.location.href`, strips `export default`, isolates Emscripten's internal scope so only `self.createOpenMptSimd` / `self.createOpenMptWasm` are exposed, allows `openmpt.js` to load only the SIMD or baseline bundle after probing `WebAssembly.validate`, and keeps compatibility with older mobile browsers and WebViews that lack module Worker support.
+
+#### Bash (Node.js)
+
+```bash
+node -e "const fs=require('fs'),f='js/libopenmptsimd.js',s=fs.readFileSync(f,'utf8');if(!s.includes('createOpenMptSimd'))fs.writeFileSync(f,'(function(self){\n'+s.replace(/import\.meta\.url/g,'self.location.href').replace(/export\s+default\s+libopenmpt;\s*$/,'')+'\nself.createOpenMptSimd=libopenmpt;\n})(self);\n');"
+node -e "const fs=require('fs'),f='js/libopenmptwasm.js',s=fs.readFileSync(f,'utf8');if(!s.includes('createOpenMptWasm'))fs.writeFileSync(f,'(function(self){\n'+s.replace(/import\.meta\.url/g,'self.location.href').replace(/export\s+default\s+createMod;\s*$/,'')+'\nself.createOpenMptWasm=createMod;\n})(self);\n');"
+```
+
+#### Windows (PowerShell)
+
+```powershell
+$u = New-Object System.Text.UTF8Encoding $false
+$jsDir = (Resolve-Path "js").Path
+foreach ($item in @(
+  @{ File = "libopenmptsimd.js"; Fn = "createOpenMptSimd"; Target = "libopenmpt" },
+  @{ File = "libopenmptwasm.js"; Fn = "createOpenMptWasm"; Target = "createMod" }
+)) {
+  $p = Join-Path $jsDir $item.File
+  $s = [IO.File]::ReadAllText($p, $u)
+  if ($s -notmatch $item.Fn) {
+    $s = ($s -replace 'import\.meta\.url', 'self.location.href') -replace "export\s+default\s+$($item.Target);\s*$", ''
+    [IO.File]::WriteAllText($p, "(function(self){`n$s`nself.$($item.Fn) = $($item.Target);`n})(self);`n", $u)
+  }
+}
 ```
 
 ### Verification
