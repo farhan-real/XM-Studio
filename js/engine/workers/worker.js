@@ -7,11 +7,21 @@ self.libopenmpt.print = function(text) { console.log('[libopenmpt Worker]', text
 self.libopenmpt.printErr = function(text) { console.error('[libopenmpt Worker Error]', text); };
 
 let isRuntimeReady = false, isRuntimeVerified = false, isRuntimeAborted = false, abortErrorMessage = '';
+const readyQueue = [];
+
+function flushReadyQueue(ok) {
+  while (readyQueue.length > 0) {
+    const item = readyQueue.shift();
+    if (ok && isEngineReady()) item.callback();
+    else if (item.errback) item.errback(new Error(abortErrorMessage ? abortErrorMessage : 'DSP engine initialization failed.'));
+  }
+}
 
 const prevInit = self.libopenmpt.onRuntimeInitialized;
 self.libopenmpt.onRuntimeInitialized = function() {
   isRuntimeReady = true;
   if (typeof prevInit === 'function') prevInit();
+  flushReadyQueue(true);
 };
 
 const prevAbort = self.libopenmpt.onAbort;
@@ -20,6 +30,7 @@ self.libopenmpt.onAbort = function(msg) {
   abortErrorMessage = String(msg || 'Worker module aborted');
   console.error('[libopenmpt Worker Abort]', abortErrorMessage);
   if (typeof prevAbort === 'function') prevAbort(msg);
+  flushReadyQueue(false);
 };
 
 self.libopenmpt.locateFile = function(f) {
@@ -48,21 +59,28 @@ function isEngineReady() {
   }
 }
 
-function waitForEngine(callback, errback, attempts) {
-  const tries = attempts ? attempts : 0;
+function waitForEngine(callback, errback) {
   if (isRuntimeAborted) {
     if (errback) errback(new Error(abortErrorMessage ? abortErrorMessage : 'libopenmpt memory initialization aborted.'));
     return;
   }
-  let ready = false;
-  try { ready = isEngineReady(); } catch (e) { ready = false; }
-  if (ready) {
+  if (isEngineReady()) {
     callback();
-  } else if (tries < 300) {
-    setTimeout(() => waitForEngine(callback, errback, tries + 1), 50);
-  } else if (errback) {
-    errback(new Error('DSP engine memory initialization timed out in worker.'));
+    return;
   }
+  const entry = { callback, errback };
+  readyQueue.push(entry);
+  setTimeout(() => {
+    const idx = readyQueue.indexOf(entry);
+    if (idx < 0) return;
+    if (isEngineReady()) {
+      readyQueue.splice(idx, 1);
+      callback();
+    } else {
+      readyQueue.splice(idx, 1);
+      if (errback) errback(new Error('DSP engine memory initialization timed out in worker.'));
+    }
+  }, 15000);
 }
 
 function createWavBlob(pcmChunks, totalPcmBytes, sampleRate) {
@@ -100,6 +118,7 @@ function resolveEngineString(tracker, typeLong) {
 }
 
 function runCompilation(data) {
+  const jobId = data.jobId;
   let modulePtr = 0, ptrToFile = 0, leftBufferPtr = 0, rightBufferPtr = 0;
   try {
     if (!data.sampleRate) throw new Error('Worker compilation error: sampleRate is required.');
@@ -224,7 +243,7 @@ function runCompilation(data) {
         const pct = Math.min(100, Math.round((framesRendered / totalFrames) * 100));
         if (pct !== lastReportedPct) {
           lastReportedPct = pct;
-          self.postMessage({ type: 'progress', progress: pct / 100 });
+          self.postMessage({ type: 'progress', jobId: jobId, progress: pct / 100 });
         }
       }
     } finally {
@@ -245,6 +264,7 @@ function runCompilation(data) {
     const trimmedVisBuffer = visBuffer.slice(0, visFrameIndex * FFT_BARS);
     self.postMessage({
       type: 'complete',
+      jobId: jobId,
       blob: finalBlob,
       visData: trimmedVisBuffer.buffer,
       visFps: VIS_FPS,
@@ -258,7 +278,7 @@ function runCompilation(data) {
     if (leftBufferPtr) { libopenmpt._free(leftBufferPtr); leftBufferPtr = 0; }
     if (rightBufferPtr) { libopenmpt._free(rightBufferPtr); rightBufferPtr = 0; }
     console.error('[worker] runCompilation exception:', err);
-    self.postMessage({ type: 'error', message: err.message });
+    self.postMessage({ type: 'error', jobId: jobId, message: err.message });
   }
 }
 
@@ -269,7 +289,7 @@ self.onmessage = function(e) {
     () => runCompilation(data),
     (err) => {
       console.error('[worker] Engine readiness error:', err);
-      self.postMessage({ type: 'error', message: err.message });
+      self.postMessage({ type: 'error', jobId: data.jobId, message: err.message });
     }
   );
 };

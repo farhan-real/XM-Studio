@@ -3,8 +3,9 @@
  */
 (function(window) {
   const DB_NAME = 'xm_studio_cache_db';
-  const DB_VERSION = 7;
+  const DB_VERSION = 8;
   const STORE_NAME = 'compiled_songs';
+  const META_STORE = 'compiled_meta';
   const MAX_GLOBAL_ITEMS = 35;
   const MAX_PER_PLAYLIST = 10;
   const MAX_ACTIVE_PLAYLISTS = 3;
@@ -51,12 +52,16 @@
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = (e) => {
         const db = e.target.result;
-        if (e.oldVersion < e.newVersion && db.objectStoreNames.contains(STORE_NAME)) {
-          db.deleteObjectStore(STORE_NAME);
+        if (e.oldVersion < e.newVersion) {
+          if (db.objectStoreNames.contains(STORE_NAME)) db.deleteObjectStore(STORE_NAME);
+          if (db.objectStoreNames.contains(META_STORE)) db.deleteObjectStore(META_STORE);
         }
         if (!db.objectStoreNames.contains(STORE_NAME)) {
-          const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-          store.createIndex('timestamp', 'timestamp', { unique: false });
+          db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(META_STORE)) {
+          const meta = db.createObjectStore(META_STORE, { keyPath: 'id' });
+          meta.createIndex('timestamp', 'timestamp', { unique: false });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -69,12 +74,13 @@
     return dbPromise;
   }
 
-  async function enforceQuotas(db) {
+  function enforceQuotas(db) {
     if (!db) return;
     try {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.getAll();
+      const tx = db.transaction([META_STORE, STORE_NAME], 'readwrite');
+      const metaStore = tx.objectStore(META_STORE);
+      const blobStore = tx.objectStore(STORE_NAME);
+      const req = metaStore.getAll();
       req.onsuccess = () => {
         const records = req.result ? req.result : [];
         if (records.length === 0) return;
@@ -102,7 +108,7 @@
 
         for (const [pid, list] of byPlaylist.entries()) {
           if (pid !== '__general__' && list.length > MAX_PER_PLAYLIST) {
-            list.sort((a, b) => (a.timestamp ? a.timestamp : 0) - (b.timestamp ? b.timestamp : 0));
+            list.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
             const excess = list.length - MAX_PER_PLAYLIST;
             for (let j = 0; j < excess; j++) toDelete.add(list[j].id);
           }
@@ -110,14 +116,15 @@
 
         const remaining = records.filter((r) => !toDelete.has(r.id));
         if (remaining.length > MAX_GLOBAL_ITEMS) {
-          remaining.sort((a, b) => (a.timestamp ? a.timestamp : 0) - (b.timestamp ? b.timestamp : 0));
+          remaining.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
           const excess = remaining.length - MAX_GLOBAL_ITEMS;
           for (let j = 0; j < excess; j++) toDelete.add(remaining[j].id);
         }
 
         toDelete.forEach((id) => {
           ramCache.delete(id);
-          store.delete(id);
+          metaStore.delete(id);
+          blobStore.delete(id);
         });
       };
       req.onerror = () => console.error('[XMCache] Enforce quotas transaction failed:', req.error);
@@ -130,41 +137,47 @@
     try {
       const db = await openDB();
       if (!db) return;
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.getAll();
+      const tx = db.transaction([META_STORE, STORE_NAME], 'readwrite');
+      const metaStore = tx.objectStore(META_STORE);
+      const blobStore = tx.objectStore(STORE_NAME);
+      const req = metaStore.getAll();
       req.onsuccess = () => {
         const items = req.result ? req.result : [];
-        items.sort((a, b) => (b.timestamp ? b.timestamp : 0) - (a.timestamp ? a.timestamp : 0));
+        items.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
         ramCache.clear();
 
-        const validItems = [];
+        const validMeta = [];
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
-          const hasStaleEngine = isStaleEngine(item.engine, item.format);
-          if (item.visFps === CURRENT_VIS_FPS && item.visData && !hasStaleEngine) {
-            validItems.push(item);
+          if (item.visFps === CURRENT_VIS_FPS && !isStaleEngine(item.engine, item.format) && validMeta.length < MAX_GLOBAL_ITEMS) {
+            validMeta.push(item);
           } else {
-            store.delete(item.id);
+            metaStore.delete(item.id);
+            blobStore.delete(item.id);
           }
         }
+        if (validMeta.length === 0) return;
 
-        const keep = validItems.slice(0, MAX_GLOBAL_ITEMS);
-        for (let i = 0; i < keep.length; i++) {
-          const item = keep[i];
-          ramCache.set(item.id, {
-            blob: item.blob,
-            ext: item.format,
-            visData: item.visData,
-            visFps: item.visFps,
-            duration: item.duration,
-            playlistId: item.playlistId,
-            engine: item.engine,
-            channels: item.channels
-          });
+        const rTx = db.transaction(STORE_NAME, 'readonly');
+        const rStore = rTx.objectStore(STORE_NAME);
+        for (let i = 0; i < validMeta.length; i++) {
+          const meta = validMeta[i];
+          const bReq = rStore.get(meta.id);
+          bReq.onsuccess = () => {
+            const payload = bReq.result;
+            if (!payload || !payload.blob || !payload.visData) return;
+            ramCache.set(meta.id, {
+              blob: payload.blob,
+              ext: meta.format,
+              visData: payload.visData,
+              visFps: meta.visFps,
+              duration: meta.duration,
+              playlistId: meta.playlistId,
+              engine: meta.engine,
+              channels: meta.channels
+            });
+          };
         }
-
-        if (validItems.length > MAX_GLOBAL_ITEMS) enforceQuotas(db);
       };
       req.onerror = () => console.error('[XMCache] Error loading cache entries on init:', req.error);
     } catch (err) {
@@ -186,14 +199,14 @@
       }
       openDB().then((db) => {
         if (!db) return;
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        const store = tx.objectStore(STORE_NAME);
-        const getReq = store.get(key);
+        const tx = db.transaction(META_STORE, 'readwrite');
+        const metaStore = tx.objectStore(META_STORE);
+        const getReq = metaStore.get(key);
         getReq.onsuccess = () => {
           const record = getReq.result;
           if (record) {
             record.timestamp = Date.now();
-            store.put(record);
+            metaStore.put(record);
           }
         };
       }).catch((err) => console.error('[XMCache] Error updating LRU timestamp:', err));
@@ -207,7 +220,8 @@
     ramCache.delete(key);
     openDB().then((db) => {
       if (!db) return;
-      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const tx = db.transaction([META_STORE, STORE_NAME], 'readwrite');
+      tx.objectStore(META_STORE).delete(key);
       tx.objectStore(STORE_NAME).delete(key);
     }).catch((err) => console.error('[XMCache] Clear key error:', err));
   }
@@ -234,14 +248,12 @@
     try {
       const db = await openDB();
       if (!db) return;
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      store.put({
+      const tx = db.transaction([STORE_NAME, META_STORE], 'readwrite');
+      tx.objectStore(STORE_NAME).put({ id: key, blob, visData: entry.visData });
+      tx.objectStore(META_STORE).put({
         id: key,
         trackId,
         format: fmt,
-        blob,
-        visData: entry.visData,
         visFps: entry.visFps,
         duration: entry.duration,
         playlistId: entry.playlistId,
@@ -260,7 +272,8 @@
     ramCache.clear();
     openDB().then((db) => {
       if (!db) return;
-      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const tx = db.transaction([META_STORE, STORE_NAME], 'readwrite');
+      tx.objectStore(META_STORE).clear();
       tx.objectStore(STORE_NAME).clear();
     }).catch((err) => console.error('[XMCache] Clear cache error:', err));
   }

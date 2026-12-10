@@ -7,12 +7,20 @@
     this.isPreload = false;
     this.activeTrackId = null;
     this.worker = null;
+    this.jobId = 0;
   }
+
+  AudioCompiler.prototype.ensureWorker = function() {
+    if (!this.worker) {
+      this.worker = new Worker('js/engine/workers/worker.js');
+    }
+    return this.worker;
+  };
 
   AudioCompiler.prototype.init = function() {
     if (!this.worker && !this.isCompiling) {
       try {
-        this.worker = new Worker('js/engine/workers/worker.js');
+        this.ensureWorker();
       } catch (err) {
         console.error('[AudioCompiler] Worker instantiation failed:', err);
         throw err;
@@ -40,29 +48,27 @@
       return;
     }
 
-    this.cancel();
+    if (this.isCompiling) this.cancel();
     const self = this;
+    const myJobId = ++self.jobId;
     self.isCompiling = true;
     self.isPreload = false;
 
     try {
-      const currentWorker = new Worker('js/engine/workers/worker.js');
-      self.worker = currentWorker;
+      const currentWorker = self.ensureWorker();
 
       currentWorker.onmessage = function(e) {
         if (self.worker !== currentWorker || !self.isCompiling || self.isPreload) return;
         const msg = e.data;
-        if (!msg) return;
+        if (!msg || msg.jobId !== myJobId) return;
 
         if (msg.type === 'progress') {
           if (onProgress) onProgress(msg.progress);
         } else if (msg.type === 'complete') {
-          self.isCompiling = false;
-          self.cleanup();
+          self.resetJob();
           if (onComplete) onComplete(msg.blob, msg.visData, msg.visFps, msg.duration, msg.engine, msg.channels);
         } else if (msg.type === 'error') {
-          self.isCompiling = false;
-          self.cleanup();
+          self.resetJob();
           const err = new Error(`Worker compilation failed: ${msg.message}`);
           console.error('[AudioCompiler]', err);
           if (onError) onError(err);
@@ -71,8 +77,7 @@
 
       currentWorker.onerror = function(err) {
         if (self.worker !== currentWorker || !self.isCompiling || self.isPreload) return;
-        self.isCompiling = false;
-        self.cleanup();
+        self.terminateWorker();
         console.error('[AudioCompiler] Web Worker error:', err);
         if (onError) onError(err);
       };
@@ -81,13 +86,13 @@
       const copy = buffer.slice(0);
       currentWorker.postMessage({
         type: 'compile',
+        jobId: myJobId,
         buffer: copy,
         format: format,
         sampleRate: targetSampleRate
       }, [copy]);
     } catch (e) {
-      self.isCompiling = false;
-      self.cleanup();
+      self.resetJob();
       console.error('[AudioCompiler] compile execution failed:', e);
       if (onError) onError(e);
     }
@@ -114,32 +119,26 @@
       return;
     }
 
-    this.cancel();
+    if (this.isCompiling) this.cancel();
     const self = this;
+    const myJobId = ++self.jobId;
     self.isCompiling = true;
     self.isPreload = true;
     self.activeTrackId = trackId;
 
     try {
-      const currentWorker = new Worker('js/engine/workers/worker.js');
-      self.worker = currentWorker;
+      const currentWorker = self.ensureWorker();
 
       currentWorker.onmessage = function(e) {
         if (self.worker !== currentWorker || !self.isCompiling || !self.isPreload || self.activeTrackId !== trackId) return;
         const msg = e.data;
-        if (!msg) return;
+        if (!msg || msg.jobId !== myJobId) return;
 
         if (msg.type === 'complete') {
-          self.isCompiling = false;
-          self.isPreload = false;
-          self.activeTrackId = null;
-          self.cleanup();
+          self.resetJob();
           if (onComplete) onComplete(msg.blob, msg.visData, msg.visFps, msg.duration, msg.engine, msg.channels);
         } else if (msg.type === 'error') {
-          self.isCompiling = false;
-          self.isPreload = false;
-          self.activeTrackId = null;
-          self.cleanup();
+          self.resetJob();
           const err = new Error(`Worker preload failed: ${msg.message}`);
           console.error('[AudioCompiler]', err);
           if (onError) onError(err);
@@ -148,44 +147,58 @@
 
       currentWorker.onerror = function(err) {
         if (self.worker !== currentWorker || !self.isCompiling || !self.isPreload || self.activeTrackId !== trackId) return;
-        self.isCompiling = false;
-        self.isPreload = false;
-        self.activeTrackId = null;
-        self.cleanup();
+        self.terminateWorker();
         console.error('[AudioCompiler] Web Worker preload error:', err);
         if (onError) onError(err);
       };
 
+      const targetSampleRate = (window.XMAudio && window.XMAudio.player && window.XMAudio.player.context && typeof window.XMAudio.player.context.sampleRate === 'number')
+        ? window.XMAudio.player.context.sampleRate
+        : 48000;
       const copy = buffer.slice(0);
       currentWorker.postMessage({
         type: 'compile',
+        jobId: myJobId,
         buffer: copy,
         format: format,
-        sampleRate: 48000
+        sampleRate: targetSampleRate
       }, [copy]);
     } catch (e) {
-      self.isCompiling = false;
-      self.isPreload = false;
-      self.cleanup();
+      self.resetJob();
       console.error('[AudioCompiler] compilePreload execution error:', e);
       if (onError) onError(e);
     }
   };
 
-  AudioCompiler.prototype.cleanup = function() {
+  AudioCompiler.prototype.resetJob = function() {
+    this.isCompiling = false;
+    this.isPreload = false;
+    this.activeTrackId = null;
     if (this.worker) {
       this.worker.onmessage = null;
       this.worker.onerror = null;
+    }
+  };
+
+  AudioCompiler.prototype.terminateWorker = function() {
+    this.resetJob();
+    if (this.worker) {
       this.worker.terminate();
       this.worker = null;
     }
   };
 
+  AudioCompiler.prototype.cleanup = function() {
+    this.terminateWorker();
+  };
+
   AudioCompiler.prototype.cancel = function() {
-    this.isCompiling = false;
-    this.isPreload = false;
-    this.activeTrackId = null;
-    this.cleanup();
+    this.jobId++;
+    if (this.isCompiling) {
+      this.terminateWorker();
+    } else {
+      this.resetJob();
+    }
   };
 
   Object.defineProperty(AudioCompiler.prototype, 'isCompilingActive', {

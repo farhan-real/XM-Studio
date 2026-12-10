@@ -2,16 +2,40 @@
  * js/data/zip.js - Lightweight, dependency-free ZIP archive writer & reader.
  */
 (function(window) {
-  const crcTable = new Uint32Array(256);
+  const crcTables = Array.from({ length: 8 }, () => new Uint32Array(256));
   for (let i = 0; i < 256; i++) {
     let c = i;
     for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
-    crcTable[i] = c >>> 0;
+    crcTables[0][i] = c >>> 0;
+  }
+  for (let t = 1; t < 8; t++) {
+    for (let i = 0; i < 256; i++) {
+      const prev = crcTables[t - 1][i];
+      crcTables[t][i] = ((prev >>> 8) ^ crcTables[0][prev & 0xFF]) >>> 0;
+    }
   }
 
   function getCrc32(bytes) {
     let c = 0xFFFFFFFF;
-    for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    const len = bytes.length;
+    let i = 0;
+    const t0 = crcTables[0], t1 = crcTables[1], t2 = crcTables[2], t3 = crcTables[3];
+    const t4 = crcTables[4], t5 = crcTables[5], t6 = crcTables[6], t7 = crcTables[7];
+    while (i + 8 <= len) {
+      const lo = c ^ (bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24));
+      c = (
+        t7[lo & 0xFF] ^
+        t6[(lo >>> 8) & 0xFF] ^
+        t5[(lo >>> 16) & 0xFF] ^
+        t4[(lo >>> 24) & 0xFF] ^
+        t3[bytes[i + 4]] ^
+        t2[bytes[i + 5]] ^
+        t1[bytes[i + 6]] ^
+        t0[bytes[i + 7]]
+      ) >>> 0;
+      i += 8;
+    }
+    while (i < len) c = t0[(c ^ bytes[i++]) & 0xFF] ^ (c >>> 8);
     return (c ^ 0xFFFFFFFF) >>> 0;
   }
 

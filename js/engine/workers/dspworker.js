@@ -7,11 +7,21 @@ self.libopenmpt.print = function(text) { console.log('[libopenmpt DSP]', text); 
 self.libopenmpt.printErr = function(text) { console.error('[libopenmpt DSP Error]', text); };
 
 let isRuntimeReady = false, isRuntimeVerified = false, isRuntimeAborted = false, abortErrorMessage = '';
+const readyQueue = [];
+
+function flushReadyQueue(ok) {
+  while (readyQueue.length > 0) {
+    const item = readyQueue.shift();
+    if (ok && isEngineReady()) item.callback();
+    else if (item.errback) item.errback(new Error(abortErrorMessage ? abortErrorMessage : 'DSP engine aborted.'));
+  }
+}
 
 const prevInit = self.libopenmpt.onRuntimeInitialized;
 self.libopenmpt.onRuntimeInitialized = function() {
   isRuntimeReady = true;
   if (typeof prevInit === 'function') prevInit();
+  flushReadyQueue(true);
 };
 
 const prevAbort = self.libopenmpt.onAbort;
@@ -20,6 +30,7 @@ self.libopenmpt.onAbort = function(msg) {
   abortErrorMessage = String(msg || 'Module aborted');
   console.error('[libopenmpt DSP Abort]', abortErrorMessage);
   if (typeof prevAbort === 'function') prevAbort(msg);
+  flushReadyQueue(false);
 };
 
 self.libopenmpt.locateFile = function(f) {
@@ -114,14 +125,8 @@ function renderAndSendChunk() {
   const heapF32 = libopenmpt.HEAPF32;
   const baseL = leftBufferPtr >> 2, baseR = rightBufferPtr >> 2;
   const leftArray = new Float32Array(actual), rightArray = new Float32Array(actual);
-
-  for (let i = 0; i < actual; i++) {
-    let sL = heapF32[baseL + i], sR = heapF32[baseR + i];
-    if (sL > 1.0) sL = 1.0; else if (sL < -1.0) sL = -1.0;
-    if (sR > 1.0) sR = 1.0; else if (sR < -1.0) sR = -1.0;
-    leftArray[i] = sL;
-    rightArray[i] = sR;
-  }
+  leftArray.set(heapF32.subarray(baseL, baseL + actual));
+  rightArray.set(heapF32.subarray(baseR, baseR + actual));
 
   directPort.postMessage(
     { type: 'chunk', left: leftArray.buffer, right: rightArray.buffer, pos: chunkPos },
@@ -137,21 +142,28 @@ function renderBatch(count) {
   }
 }
 
-function waitForEngine(callback, errback, attempts) {
-  const tries = attempts ? attempts : 0;
+function waitForEngine(callback, errback) {
   if (isRuntimeAborted) {
     if (errback) errback(new Error(abortErrorMessage ? abortErrorMessage : 'DSP engine aborted.'));
     return;
   }
-  let ready = false;
-  try { ready = isEngineReady(); } catch (e) { ready = false; }
-  if (ready) {
+  if (isEngineReady()) {
     callback();
-  } else if (tries < 300) {
-    setTimeout(() => waitForEngine(callback, errback, tries + 1), 50);
-  } else if (errback) {
-    errback(new Error('DSP engine timed out in worker.'));
+    return;
   }
+  const entry = { callback, errback };
+  readyQueue.push(entry);
+  setTimeout(() => {
+    const idx = readyQueue.indexOf(entry);
+    if (idx < 0) return;
+    if (isEngineReady()) {
+      readyQueue.splice(idx, 1);
+      callback();
+    } else {
+      readyQueue.splice(idx, 1);
+      if (errback) errback(new Error('DSP engine timed out in worker.'));
+    }
+  }, 15000);
 }
 
 self.onmessage = function(e) {

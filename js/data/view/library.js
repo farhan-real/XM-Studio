@@ -42,6 +42,8 @@
       el._favBtn = el.querySelector('[data-action="fav"]');
       el._renderedIdx = -1;
       el._trackId = '';
+      el._isFav = false;
+      el._fmtStr = '';
       cardPool.push(el);
       frag.appendChild(el);
     }
@@ -65,14 +67,18 @@
     if (el._title.textContent !== track.title) el._title.textContent = track.title;
 
     const fmt = track.ext;
-    if (el._fmt.textContent !== fmt) {
+    if (el._fmtStr !== fmt) {
+      el._fmtStr = fmt;
       el._fmt.className = `fmt-badge ${window.XMCatalog.getFormatBadgeClass(fmt)}`;
       el._fmt.textContent = fmt;
     }
     if (el._artist.textContent !== track.artist) el._artist.textContent = track.artist;
-    el._favBtn.classList.toggle('active', isFav);
-    el._favBtn.setAttribute('aria-pressed', String(isFav));
-    el._favBtn.setAttribute('aria-label', isFav ? 'Remove from favorites' : 'Add to favorites');
+    if (el._isFav !== isFav) {
+      el._isFav = isFav;
+      el._favBtn.classList.toggle('active', isFav);
+      el._favBtn.setAttribute('aria-pressed', String(isFav));
+      el._favBtn.setAttribute('aria-label', isFav ? 'Remove from favorites' : 'Add to favorites');
+    }
   }
 
   function initScroller() {

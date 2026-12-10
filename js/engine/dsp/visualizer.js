@@ -28,6 +28,7 @@
   let rafId = null;
   let lastFrameTime = 0;
   let cachedDpr = 1;
+  let isIdleFrameDrawn = false;
 
   let cachedWidth = 0;
   let cachedHeight = 0;
@@ -47,6 +48,7 @@
     if (canvas.width > 0 && canvas.height > 0) {
       ctx.fillStyle = '#090a0d';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
+      isIdleFrameDrawn = true;
     }
   }
 
@@ -84,7 +86,7 @@
   }
 
   function setVisualizerCache(data, fps) {
-    cachedVisData = data ? new Uint8Array(data) : null;
+    cachedVisData = data ? (data instanceof Uint8Array ? data : new Uint8Array(data)) : null;
     cachedVisFps = fps || 15;
   }
 
@@ -138,7 +140,6 @@
 
     lastFrameTime = now - (elapsed % interval);
     if (canvas.width === 0 || canvas.height === 0) resizeCanvas();
-    drawIdleBackground();
 
     let hasData = false;
 
@@ -168,6 +169,8 @@
     }
 
     if (hasData && cachedWidth > 0) {
+      drawIdleBackground();
+      isIdleFrameDrawn = false;
       let currentStyle = '';
       for (let i = 0; i < TOTAL_BARS; i++) {
         const raw = frameBars[i];
@@ -194,6 +197,8 @@
         }
         ctx.fillRect((i * cachedStep) | 0, cachedHeight - barHeight, cachedBarWidth, barHeight);
       }
+    } else if (!isIdleFrameDrawn) {
+      drawIdleBackground();
     }
 
     if (isLoopRunning) rafId = requestAnimationFrame(renderFrame);
