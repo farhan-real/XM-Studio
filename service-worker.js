@@ -1,5 +1,5 @@
 // service-worker.js - Resilient offline PWA runtime caching with network-first app shell.
-const CACHE_NAME = 'xm-runtime-v58';
+const CACHE_NAME = 'xm-runtime-v59';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -17,6 +17,7 @@ function isShellAsset(url) {
   const clean = url.split('#')[0].split('?')[0].toLowerCase();
   return (
     clean.endsWith('.js') ||
+    clean.endsWith('.wasm') ||
     clean.endsWith('.css') ||
     clean.endsWith('.json') ||
     clean.endsWith('.svg') ||

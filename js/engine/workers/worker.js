@@ -1,86 +1,21 @@
 /**
  * js/engine/workers/worker.js - Dedicated Web Worker for OpenMPT rendering and MP3/WAV compilation.
  */
-/* global importScripts, libopenmpt, lamejs, computeFftBars, FFT_SIZE, FFT_BARS */
-self.libopenmpt = self.libopenmpt || {};
-self.libopenmpt.print = function(text) { console.log('[libopenmpt Worker]', text); };
-self.libopenmpt.printErr = function(text) { console.error('[libopenmpt Worker Error]', text); };
+/* global importScripts, XMOpenMpt, WasmMediaEncoder, computeFftBars, FFT_SIZE, FFT_BARS */
+importScripts('fft.js', 'openmpt.js', '../../lamewasm.js');
 
-let isRuntimeReady = false, isRuntimeVerified = false, isRuntimeAborted = false, abortErrorMessage = '';
-const readyQueue = [];
+let mp3EncoderPromise = null;
 
-function flushReadyQueue(ok) {
-  while (readyQueue.length > 0) {
-    const item = readyQueue.shift();
-    if (ok && isEngineReady()) item.callback();
-    else if (item.errback) item.errback(new Error(abortErrorMessage ? abortErrorMessage : 'DSP engine initialization failed.'));
+function getMp3Encoder() {
+  if (!mp3EncoderPromise) {
+    const wasmUrl = new URL('../../mp3.wasm', self.location.href).href;
+    mp3EncoderPromise = WasmMediaEncoder.createEncoder('audio/mpeg', wasmUrl)
+      .catch((err) => {
+        mp3EncoderPromise = null;
+        throw err;
+      });
   }
-}
-
-const prevInit = self.libopenmpt.onRuntimeInitialized;
-self.libopenmpt.onRuntimeInitialized = function() {
-  isRuntimeReady = true;
-  if (typeof prevInit === 'function') prevInit();
-  flushReadyQueue(true);
-};
-
-const prevAbort = self.libopenmpt.onAbort;
-self.libopenmpt.onAbort = function(msg) {
-  isRuntimeAborted = true;
-  abortErrorMessage = String(msg || 'Worker module aborted');
-  console.error('[libopenmpt Worker Abort]', abortErrorMessage);
-  if (typeof prevAbort === 'function') prevAbort(msg);
-  flushReadyQueue(false);
-};
-
-self.libopenmpt.locateFile = function(f) {
-  return '../../' + f;
-};
-
-importScripts('fft.js');
-importScripts('../../libopenmpt.js');
-importScripts('../../lame.min.js');
-
-function isEngineReady() {
-  if (isRuntimeAborted) return false;
-  if (isRuntimeVerified) return true;
-  if (typeof libopenmpt === 'undefined' || !isRuntimeReady) return false;
-  try {
-    if (!libopenmpt.HEAPU8 || libopenmpt.HEAPU8.length === 0) return false;
-    if (typeof libopenmpt._malloc !== 'function' || typeof libopenmpt._free !== 'function') return false;
-    if (typeof libopenmpt._openmpt_module_create_from_memory !== 'function') return false;
-    const probePtr = libopenmpt._malloc(4);
-    if (!probePtr) return false;
-    libopenmpt._free(probePtr);
-    isRuntimeVerified = true;
-    return true;
-  } catch (err) {
-    return false;
-  }
-}
-
-function waitForEngine(callback, errback) {
-  if (isRuntimeAborted) {
-    if (errback) errback(new Error(abortErrorMessage ? abortErrorMessage : 'libopenmpt memory initialization aborted.'));
-    return;
-  }
-  if (isEngineReady()) {
-    callback();
-    return;
-  }
-  const entry = { callback, errback };
-  readyQueue.push(entry);
-  setTimeout(() => {
-    const idx = readyQueue.indexOf(entry);
-    if (idx < 0) return;
-    if (isEngineReady()) {
-      readyQueue.splice(idx, 1);
-      callback();
-    } else {
-      readyQueue.splice(idx, 1);
-      if (errback) errback(new Error('DSP engine memory initialization timed out in worker.'));
-    }
-  }, 15000);
+  return mp3EncoderPromise;
 }
 
 function createWavBlob(pcmChunks, totalPcmBytes, sampleRate) {
@@ -117,60 +52,37 @@ function resolveEngineString(tracker, typeLong) {
   throw new Error('OpenMPT failed to determine tracker engine metadata (type_long/tracker).');
 }
 
-function runCompilation(data) {
+async function runCompilation(data) {
   const jobId = data.jobId;
-  let modulePtr = 0, ptrToFile = 0, leftBufferPtr = 0, rightBufferPtr = 0;
+  let openmpt = null, modulePtr = 0, leftBufferPtr = 0, rightBufferPtr = 0;
   try {
     if (!data.sampleRate) throw new Error('Worker compilation error: sampleRate is required.');
     if (!data.format) throw new Error('Worker compilation error: format is required.');
     const sampleRate = data.sampleRate, isMp3 = data.format === 'mp3';
-    const byteArray = new Uint8Array(data.buffer);
-    if (!byteArray || byteArray.byteLength === 0) throw new Error('Empty module buffer received.');
 
-    ptrToFile = libopenmpt._malloc(byteArray.byteLength);
-    if (!ptrToFile) throw new Error('Failed to allocate memory for module.');
-    libopenmpt.HEAPU8.set(byteArray, ptrToFile);
+    const [mod, mp3Encoder] = await Promise.all([
+      XMOpenMpt.ready(),
+      isMp3 ? getMp3Encoder() : Promise.resolve(null)
+    ]);
+    openmpt = mod;
 
-    modulePtr = libopenmpt._openmpt_module_create_from_memory(ptrToFile, byteArray.byteLength, 0, 0, 0);
-    libopenmpt._free(ptrToFile);
-    ptrToFile = 0;
-    if (!modulePtr) throw new Error('Unable to parse module (null pointer returned).');
+    const created = XMOpenMpt.createModule(openmpt, data.buffer, 0);
+    modulePtr = created.modulePtr;
+    const meta = created.meta;
+    const engineName = resolveEngineString(meta.tracker, meta.type_long);
+    const channelsStr = `${meta.channels}CH`;
+    const duration = meta.duration, totalFrames = Math.ceil(duration * sampleRate);
 
-    libopenmpt.ccall('openmpt_module_set_render_param', 'number', ['number', 'number', 'number'], [modulePtr, 3, 4]);
-    libopenmpt.ccall('openmpt_module_set_render_param', 'number', ['number', 'number', 'number'], [modulePtr, 4, 5]);
-    libopenmpt.ccall('openmpt_module_set_render_param', 'number', ['number', 'number', 'number'], [modulePtr, 2, 100]);
-    libopenmpt.ccall('openmpt_module_set_repeat_count', 'number', ['number', 'number'], [modulePtr, 0]);
-
-    const typeLong = libopenmpt.ccall('openmpt_module_get_metadata', 'string', ['number', 'string'], [modulePtr, 'type_long']);
-    const trackerName = libopenmpt.ccall('openmpt_module_get_metadata', 'string', ['number', 'string'], [modulePtr, 'tracker']);
-    const engineName = resolveEngineString(trackerName, typeLong);
-
-    const numCh = libopenmpt._openmpt_module_get_num_channels
-      ? libopenmpt._openmpt_module_get_num_channels(modulePtr)
-      : libopenmpt.ccall('openmpt_module_get_num_channels', 'number', ['number'], [modulePtr]);
-    if (typeof numCh !== 'number' || numCh <= 0) throw new Error(`OpenMPT reported invalid channel count: ${numCh}`);
-    const channelsStr = `${numCh}CH`;
-
-    const rawDur = libopenmpt._openmpt_module_get_duration_seconds
-      ? libopenmpt._openmpt_module_get_duration_seconds(modulePtr)
-      : libopenmpt.ccall('openmpt_module_get_duration_seconds', 'number', ['number'], [modulePtr]);
-    if (!isFinite(rawDur) || rawDur <= 0) throw new Error(`Invalid duration reported by OpenMPT: ${rawDur}s`);
-
-    const duration = rawDur, totalFrames = Math.ceil(duration * sampleRate);
-    let mp3encoder = null;
     if (isMp3) {
-      if (typeof lamejs === 'undefined' || !lamejs.Mp3Encoder) throw new Error('LAME MP3 encoder is not available.');
-      mp3encoder = new lamejs.Mp3Encoder(2, sampleRate, 320);
+      mp3Encoder.configure({ channels: 2, sampleRate: sampleRate, bitrate: 320 });
     }
 
     const BLOCK_SIZE = 1152, chunkSize = BLOCK_SIZE * 16;
-    leftBufferPtr = libopenmpt._malloc(4 * chunkSize);
-    rightBufferPtr = libopenmpt._malloc(4 * chunkSize);
+    leftBufferPtr = openmpt._malloc(4 * chunkSize);
+    rightBufferPtr = openmpt._malloc(4 * chunkSize);
     if (!leftBufferPtr || !rightBufferPtr) throw new Error('Failed to allocate stereo render buffers in Worker.');
 
     const baseL = leftBufferPtr >> 2, baseR = rightBufferPtr >> 2;
-    const leftInt16 = isMp3 ? new Int16Array(chunkSize) : null;
-    const rightInt16 = isMp3 ? new Int16Array(chunkSize) : null;
     const interleavedPcm = !isMp3 ? new Int16Array(chunkSize * 2) : null;
     const encodedChunks = [];
     let totalPcmBytes = 0;
@@ -184,22 +96,16 @@ function runCompilation(data) {
     try {
       while (framesRendered < totalFrames) {
         const framesToRead = Math.min(chunkSize, totalFrames - framesRendered);
-        const actual = libopenmpt._openmpt_module_read_float_stereo(modulePtr, sampleRate, framesToRead, leftBufferPtr, rightBufferPtr);
+        const actual = openmpt._openmpt_module_read_float_stereo(modulePtr, sampleRate, framesToRead, leftBufferPtr, rightBufferPtr);
         if (!actual || actual <= 0) break;
-        const heapF32 = libopenmpt.HEAPF32;
+        const heapF32 = openmpt.HEAPF32;
 
         if (isMp3) {
-          for (let i = 0; i < actual; i++) {
-            let sL = heapF32[baseL + i], sR = heapF32[baseR + i];
-            if (sL > 1.0) sL = 1.0; else if (sL < -1.0) sL = -1.0;
-            if (sR > 1.0) sR = 1.0; else if (sR < -1.0) sR = -1.0;
-            leftInt16[i] = (sL < 0 ? sL * 32768 : sL * 32767) | 0;
-            rightInt16[i] = (sR < 0 ? sR * 32768 : sR * 32767) | 0;
-          }
-          const lBuf = (actual === chunkSize) ? leftInt16 : leftInt16.subarray(0, actual);
-          const rBuf = (actual === chunkSize) ? rightInt16 : rightInt16.subarray(0, actual);
-          const mp3buf = mp3encoder.encodeBuffer(lBuf, rBuf);
-          if (mp3buf && mp3buf.length > 0) encodedChunks.push(new Uint8Array(mp3buf));
+          const mp3buf = mp3Encoder.encode([
+            heapF32.subarray(baseL, baseL + actual),
+            heapF32.subarray(baseR, baseR + actual)
+          ]);
+          if (mp3buf && mp3buf.length > 0) encodedChunks.push(mp3buf.slice());
         } else {
           for (let i = 0; i < actual; i++) {
             let sL = heapF32[baseL + i], sR = heapF32[baseR + i];
@@ -247,15 +153,15 @@ function runCompilation(data) {
         }
       }
     } finally {
-      if (modulePtr) { libopenmpt._openmpt_module_destroy(modulePtr); modulePtr = 0; }
-      if (leftBufferPtr) { libopenmpt._free(leftBufferPtr); leftBufferPtr = 0; }
-      if (rightBufferPtr) { libopenmpt._free(rightBufferPtr); rightBufferPtr = 0; }
+      if (modulePtr) { openmpt._openmpt_module_destroy(modulePtr); modulePtr = 0; }
+      if (leftBufferPtr) { openmpt._free(leftBufferPtr); leftBufferPtr = 0; }
+      if (rightBufferPtr) { openmpt._free(rightBufferPtr); rightBufferPtr = 0; }
     }
 
     let finalBlob = null;
     if (isMp3) {
-      const endBuf = mp3encoder.flush();
-      if (endBuf && endBuf.length > 0) encodedChunks.push(new Uint8Array(endBuf));
+      const endBuf = mp3Encoder.finalize();
+      if (endBuf && endBuf.length > 0) encodedChunks.push(endBuf.slice());
       finalBlob = new Blob(encodedChunks, { type: 'audio/mpeg' });
     } else {
       finalBlob = createWavBlob(encodedChunks, totalPcmBytes, sampleRate);
@@ -273,10 +179,11 @@ function runCompilation(data) {
       channels: channelsStr
     }, [trimmedVisBuffer.buffer]);
   } catch (err) {
-    if (ptrToFile) { libopenmpt._free(ptrToFile); ptrToFile = 0; }
-    if (modulePtr) { libopenmpt._openmpt_module_destroy(modulePtr); modulePtr = 0; }
-    if (leftBufferPtr) { libopenmpt._free(leftBufferPtr); leftBufferPtr = 0; }
-    if (rightBufferPtr) { libopenmpt._free(rightBufferPtr); rightBufferPtr = 0; }
+    if (openmpt) {
+      if (modulePtr) { openmpt._openmpt_module_destroy(modulePtr); modulePtr = 0; }
+      if (leftBufferPtr) { openmpt._free(leftBufferPtr); leftBufferPtr = 0; }
+      if (rightBufferPtr) { openmpt._free(rightBufferPtr); rightBufferPtr = 0; }
+    }
     console.error('[worker] runCompilation exception:', err);
     self.postMessage({ type: 'error', jobId: jobId, message: err.message });
   }
@@ -285,11 +192,5 @@ function runCompilation(data) {
 self.onmessage = function(e) {
   const data = e.data;
   if (!data || data.type !== 'compile') return;
-  waitForEngine(
-    () => runCompilation(data),
-    (err) => {
-      console.error('[worker] Engine readiness error:', err);
-      self.postMessage({ type: 'error', jobId: data.jobId, message: err.message });
-    }
-  );
+  runCompilation(data);
 };
