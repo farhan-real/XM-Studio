@@ -314,15 +314,45 @@ Open `http://localhost:8080` in your web browser.
 
 ---
 
-## Core WASM Dependencies
+## Downloading Core Dependencies Separately
 
-XM-Studio uses four prebuilt WebAssembly runtime assets inside `js/` (sourced from `chiptune3`, `@audio/decode-mod`, and `wasm-media-encoders`):
+XM-Studio relies on WebAssembly binaries hosted externally due to file size. Run the following commands in the project root directory to fetch and prepare all four required WASM assets into `js/`:
 
+```bash
+# Download WasmMediaEncoder wrapper and LAME MP3 WASM binary
+curl -fsSL -o js/lamewasm.js https://cdn.jsdelivr.net/npm/wasm-media-encoders@0.7.0/dist/umd/WasmMediaEncoder.min.js
+curl -fsSL -o js/mp3.wasm https://cdn.jsdelivr.net/npm/wasm-media-encoders@0.7.0/wasm/mp3.wasm
+
+# Download libopenmpt 0.8.9 WASM+SIMD and wrap for classic Web Workers
+curl -fsSL https://cdn.jsdelivr.net/npm/chiptune3/libopenmpt.worklet.js | node -e "const fs=require('fs'),s=fs.readFileSync(0,'utf8').replace(/import\.meta\.url/g,'self.location.href').replace(/export\s+default\s+libopenmpt;\s*$/,'');fs.writeFileSync('js/libopenmptsimd.js','(function(self){\n'+s+'\nself.createOpenMptSimd=libopenmpt;\n})(self);\n')"
+
+# Download baseline non-SIMD libopenmpt WASM fallback and wrap for classic Web Workers
+curl -fsSL https://cdn.jsdelivr.net/npm/@audio/decode-mod/src/mod.wasm.js | node -e "const fs=require('fs'),s=fs.readFileSync(0,'utf8').replace(/import\.meta\.url/g,'self.location.href').replace(/export\s+default\s+createMod;\s*$/,'');fs.writeFileSync('js/libopenmptwasm.js','(function(self){\n'+s+'\nself.createOpenMptWasm=createMod;\n})(self);\n')"
+```
+
+### Windows (PowerShell) Alternative
+
+```powershell
+$u = New-Object System.Text.UTF8Encoding $false
+$jsDir = (Resolve-Path "js").Path
+Invoke-WebRequest -UseBasicParsing -Uri "https://cdn.jsdelivr.net/npm/wasm-media-encoders@0.7.0/dist/umd/WasmMediaEncoder.min.js" -OutFile (Join-Path $jsDir "lamewasm.js")
+Invoke-WebRequest -UseBasicParsing -Uri "https://cdn.jsdelivr.net/npm/wasm-media-encoders@0.7.0/wasm/mp3.wasm" -OutFile (Join-Path $jsDir "mp3.wasm")
+
+$simd = ((Invoke-WebRequest -UseBasicParsing -Uri "https://cdn.jsdelivr.net/npm/chiptune3/libopenmpt.worklet.js").Content -replace 'import\.meta\.url', 'self.location.href') -replace 'export\s+default\s+libopenmpt;\s*$', ''
+[IO.File]::WriteAllText((Join-Path $jsDir "libopenmptsimd.js"), "(function(self){`n$simd`nself.createOpenMptSimd = libopenmpt;`n})(self);`n", $u)
+
+$wasm = ((Invoke-WebRequest -UseBasicParsing -Uri "https://cdn.jsdelivr.net/npm/@audio/decode-mod/src/mod.wasm.js").Content -replace 'import\.meta\.url', 'self.location.href') -replace 'export\s+default\s+createMod;\s*$', ''
+[IO.File]::WriteAllText((Join-Path $jsDir "libopenmptwasm.js"), "(function(self){`n$wasm`nself.createOpenMptWasm = createMod;`n})(self);`n", $u)
+```
+
+### Verification
+
+Ensure the files are placed directly inside `js/`:
 ```text
 js/
+├── lamewasm.js           # ~6 KB    (WasmMediaEncoder UMD wrapper)
 ├── libopenmptsimd.js     # ~1.5 MB  (libopenmpt 0.8.9 WASM+SIMD for classic Workers)
 ├── libopenmptwasm.js     # ~1.4 MB  (Baseline non-SIMD libopenmpt WASM fallback)
-├── lamewasm.js           # ~6 KB    (WasmMediaEncoder UMD wrapper)
 └── mp3.wasm              # ~133 KB  (LAME MP3 WebAssembly binary)
 ```
 
