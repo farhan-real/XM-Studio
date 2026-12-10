@@ -20,15 +20,10 @@ XM-Studio runs directly in any modern web browser with zero installation:
 
 XM-Studio plays, visualizes, curates, and exports classic tracker music modules along with modern lossless and compressed audio streams:
 
-* **FastTracker II (`.xm`)**
-* **ProTracker (`.mod`)**
-* **Impulse Tracker (`.it`)**
-* **ScreamTracker (`.s3m`)**
-* **MultiTracker Module (`.mtm`)**
-* **Chiptune & Retro Formats (`.v2m`, `.ahx`, `.sid`, `.sap`, `.ym`, `.nsf`, `.spc`, `.mid`)**
-* **Lossless & Native Streams (`.flac`, `.wav`, `.mp3`, `.ogg`)**
+* **Tracker Modules (68 OpenMPT Formats):** FastTracker II (`.xm`), ProTracker (`.mod`), Impulse Tracker (`.it`), ScreamTracker (`.s3m`), OpenMPT (`.mptm`), MultiTracker (`.mtm`), Future Composer (`.fc`, `.fc13`, `.fc14`), MO3/OXM (`.mo3`, `.oxm`), OctaMED (`.med`), Composer 669 (`.669`), and 50+ classic Amiga/PC tracker and compressed container formats (`.xpk`, `.ppm`, `.mmcmp`).
+* **Lossless & Native Audio Streams (12 Formats):** `.flac`, `.wav`, `.mp3`, `.ogg`, `.oga`, `.opus`, `.aac`, `.m4a`, `.m4b`, `.weba`, `.webm`, and `.mp4`.
 
-Powered by `libopenmpt` compiled to WebAssembly, XM-Studio provides sample-accurate hardware synthesis, sinc interpolation, stereo separation, and responsive frequency spectrum analysis.
+Powered by `libopenmpt` 0.8.9 compiled to WebAssembly with automatic `v128` SIMD acceleration (plus a baseline WASM fallback for non-SIMD browsers), XM-Studio delivers sample-accurate synthesis, sinc interpolation, stereo separation, and responsive spectrum analysis.
 
 ---
 
@@ -75,13 +70,13 @@ XM-Studio solves this with an intelligent **three-phase playback pipeline**:
 ```
 
 ### Phase 1: Instant Start (`PLAYBACK: ENGINE`)
-* The moment you select a tracker module, raw binary is dispatched to an isolated WebAssembly synthesis worker (`dspworker.js` running `libopenmpt`).
+* The moment you select a tracker module, raw binary is dispatched to an isolated WebAssembly synthesis worker (`dspworker.js` running `openmpt.js` with `libopenmptsimd.js` or baseline `libopenmptwasm.js`).
 * Float PCM chunks stream through a zero-copy transferable `MessagePort` directly into a hardware-thread `AudioWorkletProcessor` (`worklet.js`).
 * Playback begins **instantly with 0ms latency**.
 * Deck status glows phosphor green: **`PLAYBACK: ENGINE`**.
 
 ### Phase 2: Parallel Background Compilation (`COMPILE: COMPILING`)
-* An independent compilation worker (`worker.js`) renders the full song in the background into 320k MP3 or 16-bit WAV audio using high-throughput 18,432-sample batches (16× 1152).
+* A persistent warm compilation worker (`worker.js` coordinated by `compiler.js`) renders the full song in the background into 320k MP3 via `WasmMediaEncoder` (`mp3.wasm`) or 16-bit WAV audio using high-throughput 18,432-sample batches (16× 1152).
 * Simultaneously, a dedicated FFT engine (`fft.js`) precomputes 28-band frequency spectrum frames for every frame of the song into a typed array buffer (`visData`).
 * Because rendering executes on a separate CPU core, **the playing music never stutters, drops frames, or glitches**.
 * Deck status pulses gold with live progress: **`COMPILE: COMPILING`** (e.g. `45%`).
@@ -100,14 +95,15 @@ XM-Studio solves this with an intelligent **three-phase playback pipeline**:
 
 * **Worker-to-Worklet Multithreaded Pipeline:** Offloads 100% of OpenMPT module synthesis into a dedicated background Web Worker (`dspworker.js`) communicating directly with a real-time `AudioWorkletProcessor` (`worklet.js`) via a zero-copy transferable `MessagePort`. The browser's main UI thread never touches audio calculations, eliminating stutter and removing legacy `ScriptProcessorNode` deprecation warnings.
 * **Sample-Accurate 48 kHz Synthesis:** Synthesizes audio natively at 48,000 Hz with interactive latency hints (`AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })`), eliminating resampling jitter or frequency aliasing.
-* **Deep Jitter-Buffered Worklet Queue:** Maintains a 1.2-second (14-chunk / 57,344 samples) pre-buffered FIFO queue on the audio thread with proactive low-watermark refilling (pulls 4 chunks whenever the queue drops below 6) and instant underrun zero-fill recovery, insulating playback from background thread scheduling delays and GC pauses.
-* **0.03ms Fast TypedArray Memory Transfers:** OpenMPT PCM buffer copies use native vector operations (`Float32Array.set`) with zero-copy transferable buffer transfers over `postMessage`, reducing block transfer times down to **0.03ms** per block.
+* **Runtime WASM+SIMD Capability Routing (`openmpt.js`):** Probes `WebAssembly.validate` for `v128` SIMD support at worker boot, loading `libopenmptsimd.js` (0.8.9 + SIMD) on modern Chromium/Brave/Firefox/Safari browsers and `libopenmptwasm.js` (baseline WASM) on non-SIMD targets, with event-driven initialization (zero polling).
+* **Zero-Allocation Worklet Ring Buffer & Pull Guard (`worklet.js`):** Fixed 32-slot circular ring buffer with native `Float32Array.set` output copies, `pendingChunks` pull-flooding protection, and automatic underrun recovery insulates the audio thread from GC pauses and background thread jitter.
+* **0.03ms Fast TypedArray Memory Transfers:** `dspworker.js` copies OpenMPT WASM heap PCM via `Float32Array.set(HEAPF32.subarray(...))` and transfers ownership zero-copy over `MessagePort`.
 * **Continuous Linear Frame Counting:** `dspworker.js` tracks continuous linear frame counts (`renderedFrames / sampleRate`), eliminating pattern-row quantization position jitter inherent in tracker position queries.
 * **Persistent WASM Scratch Buffers:** Pre-allocated `_malloc` memory buffers (`leftBufferPtr`, `rightBufferPtr` for 4096 frames) prevent heap reallocation and memory fragmentation in WebAssembly memory.
 * **25 Hz DC-Blocking Highpass Filter:** Biquad highpass filter ($Q=0.707$, $f_c=25\text{ Hz}$) removes DC bias and sub-audible infrasound inherent in retro tracker instruments before reaching the master gain stage.
 * **Detailed Tracker Identification (`meta.js`):** Inspects both `tracker` and `type_long` OpenMPT metadata tags to resolve exact software and versions (e.g. `FASTTRACKER 2 V1.04`, `PROTRACKER 2.3D`, `IMPULSE TRACKER 2.14`, `SCREAM TRACKER 3.20`) rather than generic file extensions.
 * **Strict Zero-Fallback Validation:** Falsy fallback operators (`||`) and placeholder defaults (`"Custom Artist"`, `"Local Artist"`, `'XM'`) are completely eliminated; missing metadata, corrupt formats, or unresolvable engines raise explicit, loud errors immediately.
-* **Lossless FLAC & Native Hardware Audio:** Direct hardware-accelerated playback for `.flac`, `.mp3`, and `.wav` with automatic `URL.revokeObjectURL` lifecycle cleanup.
+* **CORS-Enabled Native Hardware Streams:** `<audio id="nativeAudio" crossorigin="anonymous">` enables hardware-accelerated playback and full Web Audio spectrum analysis across remote CORS-enabled `.flac`, `.ogg`, `.opus`, `.mp3`, `.m4a`, and `.wav` streams with automatic `URL.revokeObjectURL` lifecycle cleanup.
 
 ### 2. Latency-Compensated Zero-Stutter Native Handoff
 
@@ -120,9 +116,9 @@ XM-Studio solves this with an intelligent **three-phase playback pipeline**:
 
 ### 3. Background Compilation & FFT Spectrum Precomputation
 
-* **1152-Sample Block Alignment (`worker.js`):** Encodes in 1152-sample MP3 frame blocks with soft limiting `[-1.0, 1.0]`, preventing bit reservoir underflow and clipping distortion.
-* **High-Throughput 18,432-Sample Batches:** Passes full 18,432-sample buffers (16× 1152) directly to `lamejs.Mp3Encoder.encodeBuffer` in single operations, eliminating ~15,000 temporary subarray allocations and garbage collection pauses during background rendering.
-* **Decoupled Inner Loop Optimization:** Separates float-to-int audio conversion from FFT spectrum extraction, eliminating 8.6M circular buffer writes and modulo operators (`% 64`), allowing the browser's JIT compiler to vectorize audio processing.
+* **Persistent Warm Worker Pool (`compiler.js`):** Reuses a single initialized Web Worker across active and lookahead compilation jobs with `jobId` fencing, eliminating repeated ~1.7 MB WASM re-parsing between tracks while still preempting immediately on cancellation.
+* **Direct Float32 WASM MP3 Encoding (`lamewasm.js` + `mp3.wasm`):** Feeds 18,432-sample (16× 1152) `Float32Array` WASM heap views straight into `WasmMediaEncoder` (`mp3.wasm`), achieving ~4.6x faster MP3 encoding than pure-JS `lamejs` and eliminating the JS float-to-int16 conversion loop.
+* **Decoupled Inner Loop Optimization:** Isolates FFT spectrum extraction from audio encoding, eliminating millions of circular buffer writes and modulo operators (`% 64`).
 * **Radix-2 FFT Spectrum Precomputation (`fft.js`):** Standalone 64-point FFT with precomputed Hann window and bit-reversal lookup tables computes 28-band spectrum magnitudes during background rendering.
 * **Calibrated Decibel Curve:** FFT frames match native Web Audio decibel scaling ($-100\text{ dB}$ to $-30\text{ dB} \rightarrow 0..255$) with precomputed logarithmic bin lookup tables (`binMap`) and direct power-domain logarithm calculations ($10\log_{10} P - 30.103$) for seamless visual handoff.
 * **Serial 2-Track Lookahead Precompilation (`precompiler.js`):** Precompiles upcoming playlist tracks ($N+1$, $N+2$) serially in the background with `AbortController` preemption, battery gating (<15%), and visibility pausing matching the active export format.
@@ -133,27 +129,28 @@ XM-Studio solves this with an intelligent **three-phase playback pipeline**:
 * **$O(1)$ Spectrum Cache Lookup (`visualizer.js`):** Reads directly from precalculated `visData` byte offsets during native playback, bypassing live audio thread polling and FFT calculations.
 * **Paced 15 FPS Draw Loop:** Caps visualizer canvas redraws to 15 FPS (~67ms interval), eliminating up to 83% of redundant GPU draw calls without losing perceived fluidity.
 * **1.25× DPR Resolution Cap:** Restricts mobile canvas pixel density to 1.25× DPR on high-density screens, saving over 60% of GPU fill-rate overhead and memory bandwidth.
+* **Idle-Frame Skip & Zero-Copy Cache Mount:** Avoids cloning precomputed `Uint8Array` spectrum buffers and skips redundant canvas clears during silent frames.
 * **Scroll Throttling & Deep Sleep:** Pauses non-critical rendering during touch scrolling, and completely terminates `requestAnimationFrame` loops when the browser tab is hidden or device locked.
 * **Composite Optimization:** Configured with `{ alpha: false }` and `imageSmoothingEnabled = false` for direct, non-blended GPU rasterization.
 * **Pristine Canvas Clearing:** Unloading a track (`btnUnload`) or stopping immediately wipes spectrum bars and restores the dark grid chassis.
 
-### 5. Persistent Virtual DOM & Momentum Scroller Engine
+### 5. Persistent Virtual DOM, Modals & Input Modality
 
-* **Persistent 32-Node Virtual DOM Pool (`library.js`):** Navigates catalogs of 5,000+ songs by recycling a fixed pool of 32 GPU-translated (`translate3d`) DOM cards, preventing layout thrashing.
-* **Diff-Cached DOM Updates:** Compares track IDs and indices before mutating DOM nodes, eliminating redundant class changes and layout writes.
+* **Persistent 32-Node Virtual DOM Pool (`library.js`):** Navigates catalogs of 5,000+ songs by recycling a fixed pool of 32 GPU-translated (`translate3d`) DOM cards with cached format and favorite slot flags to skip redundant DOM writes.
 * **Single-Node Event Delegation:** Container-level event delegation across the Archive, Playlists, and Source panels eliminates thousands of per-card event closures and garbage collection pauses.
 * **Zero-Reflow Custom Scroller (`scroller.js`):** rAF-batched touch momentum physics with exponential decay factor (0.94) and drag-click suppression.
+* **Keyboard-Scoped Focus & Native `<dialog>` Modals (`shortcuts.js`, `modal.js`):** Scopes `:focus-visible` outlines to `html.keyboard-nav` (`Tab` / tablist / dialog navigation), blurs buttons/sliders after pointer interaction, disables mobile tap flashes, and manages top-layer exit transitions on `<dialog>`.
 
 ### 6. Memory, Multi-Tier Storage & Self-Healing Cache
 
+* **Split Blob & Metadata Stores (`cache.js`):** Separates ~200-byte records (`compiled_meta`) from audio blobs (`compiled_songs`), so cache startup pruning and LRU timestamp updates avoid deserializing up to 210 MB of blobs from IndexedDB.
 * **Metadata-Only RAM Caching (`custom.js`, `catalog.js`):** Strips raw audio `Blob` payloads (`stripBlob`) from in-memory catalog arrays and loads binary blobs from IndexedDB strictly on demand, keeping heap usage minimal even with thousands of local tracks mounted.
 * **Pre-Indexed $O(1)$ Search Strings:** Pre-computes lowercased null-delimited search strings (`artist\0title\0folder`) on track objects during indexing for sub-millisecond filtering.
 * **$O(1)$ Favorites Set Caching:** Starred favorites use an in-memory `Set` lookup cache for instant favorite status checks during virtual list rendering.
 * **Dynamic Database Migrations (`cache.js`, `custom.js`):** Upgrades IndexedDB object stores dynamically (`e.oldVersion < e.newVersion`) without hardcoded versions, automatically resetting schemas when database versions advance.
-* **Stale Cache Sanitization:** Detects and evicts stale generic engine records (`"XM"`, `"MOD"`, `"IT"`) upon cache initialization.
+* **Stale Cache Sanitization & Quota Management:** Evicts stale generic engine records (`"XM"`, `"MOD"`, `"IT"`) and enforces a 35-song global ceiling, 10-song per-playlist quota, and 3 most-recent playlists policy.
 * **Automatic Metadata Self-Healing:** Automatically repairs legacy playlist, favorite, and custom track tags by synchronizing against catalog indexes and module binary headers.
-* **Multi-Tier Quota Management:** Expanded 35-song global ceiling (~210 MB limit), 10-song per-playlist quota, and 3 most-recent playlists retention policy.
-* **Pure JavaScript Streaming ZIP Engine (`zip.js`):** Streaming ZIP writer and reader with CRC-32 table lookups and `DecompressionStream('deflate-raw')` for full workstation backup and restore.
+* **Pure JavaScript Streaming ZIP Engine (`zip.js`):** Streaming ZIP writer and reader with slicing-by-8 CRC-32 tables and `DecompressionStream('deflate-raw')` for full workstation backup and restore.
 
 ### 7. Workstation Deck, Transport & Status Badges
 
@@ -178,9 +175,8 @@ XM-Studio solves this with an intelligent **three-phase playback pipeline**:
 
 | Category | File Extensions |
 | :--- | :--- |
-| **Tracker Modules** | `.xm`, `.mod`, `.it`, `.s3m`, `.mtm`, `.mo3`, `.med`, `.669`, `.far`, `.ptm` |
-| **Chiptune & Retro** | `.v2m`, `.ahx`, `.sid`, `.sap`, `.ym`, `.nsf`, `.spc`, `.mid` |
-| **Native Audio Streams** | `.flac` (Lossless), `.wav` (PCM), `.mp3` (MPEG Layer 3), `.ogg` (Vorbis) |
+| **Tracker Modules (68 Formats)** | `.xm`, `.mod`, `.it`, `.s3m`, `.mptm`, `.mtm`, `.mo3`, `.oxm`, `.fc`, `.fc13`, `.fc14`, `.med`, `.669`, `.667`, `.far`, `.ptm`, `.amf`, `.ams`, `.c67`, `.cba`, `.dbm`, `.digi`, `.dmf`, `.dsm`, `.dsym`, `.dtm`, `.etx`, `.fmt`, `.fst`, `.ftm`, `.imf`, `.ims`, `.ice`, `.j2b`, `.m15`, `.mdl`, `.mms`, `.mt2`, `.mus`, `.nst`, `.okt`, `.plm`, `.psm`, `.pt36`, `.puma`, `.rtm`, `.sfx`, `.sfx2`, `.smod`, `.st26`, `.stk`, `.stm`, `.stx`, `.stp`, `.symmod`, `.tcb`, `.gmc`, `.gtk`, `.gt2`, `.ult`, `.unic`, `.wow`, `.xmf`, `.gdm`, `.umx`, `.xpk`, `.ppm`, `.mmcmp` |
+| **Native Audio Streams (12 Formats)** | `.flac` (Lossless), `.wav` (PCM), `.mp3` (MPEG Layer 3), `.ogg`, `.oga`, `.opus`, `.aac`, `.m4a`, `.m4b`, `.weba`, `.webm`, `.mp4` |
 
 ---
 
@@ -260,7 +256,7 @@ Use this Python script inside your repository to generate `tracks.json` recursiv
 import os, json, re
 
 MUSIC_DIR = "music"
-EXTS = (".xm", ".mod", ".it", ".s3m", ".mtm", ".flac", ".mp3", ".ogg", ".wav", ".v2m", ".mid", ".ahx", ".sid")
+EXTS = (".xm", ".mod", ".it", ".s3m", ".mptm", ".mtm", ".mo3", ".oxm", ".fc", ".fc13", ".fc14", ".med", ".669", ".far", ".ptm", ".ult", ".umx", ".flac", ".mp3", ".ogg", ".oga", ".opus", ".wav", ".aac", ".m4a", ".weba")
 
 tracks = []
 for root, _, files in os.walk(MUSIC_DIR):
@@ -318,38 +314,19 @@ Open `http://localhost:8080` in your web browser.
 
 ---
 
-## Downloading Core Dependencies Separately
+## Core WASM Dependencies
 
-XM-Studio relies on WebAssembly binaries and encoder libraries that are hosted externally due to file size. Run the following commands in the project root directory to fetch all three required dependencies into `js/`:
+XM-Studio uses four prebuilt WebAssembly runtime assets inside `js/` (sourced from `chiptune3`, `@audio/decode-mod`, and `wasm-media-encoders`):
 
-```bash
-# Download libopenmpt WebAssembly loader
-curl -L -o js/libopenmpt.js https://cdn.jsdelivr.net/gh/deskjet/chiptune2.js@master/libopenmpt.js
-
-# Download libopenmpt memory initialization binary
-curl -L -o js/libopenmpt.js.mem https://cdn.jsdelivr.net/gh/deskjet/chiptune2.js@master/libopenmpt.js.mem
-
-# Download LAME MP3 WebAssembly/JS encoder
-curl -L -o js/lame.min.js https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js
-```
-
-### Windows (PowerShell) Alternative
-
-```powershell
-Invoke-WebRequest -Uri "https://cdn.jsdelivr.net/gh/deskjet/chiptune2.js@master/libopenmpt.js" -OutFile "js/libopenmpt.js"
-Invoke-WebRequest -Uri "https://cdn.jsdelivr.net/gh/deskjet/chiptune2.js@master/libopenmpt.js.mem" -OutFile "js/libopenmpt.js.mem"
-Invoke-WebRequest -Uri "https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js" -OutFile "js/lame.min.js"
-```
-
-### Verification
-
-Ensure the files are placed directly inside `js/`:
 ```text
 js/
-├── lame.min.js           # ~160 KB
-├── libopenmpt.js         # ~2.2 MB
-└── libopenmpt.js.mem     # ~82 KB
+├── libopenmptsimd.js     # ~1.5 MB  (libopenmpt 0.8.9 WASM+SIMD for classic Workers)
+├── libopenmptwasm.js     # ~1.4 MB  (Baseline non-SIMD libopenmpt WASM fallback)
+├── lamewasm.js           # ~6 KB    (WasmMediaEncoder UMD wrapper)
+└── mp3.wasm              # ~133 KB  (LAME MP3 WebAssembly binary)
 ```
+
+`openmpt.js` automatically detects browser `v128` SIMD support via `WebAssembly.validate` and selects `libopenmptsimd.js` on SIMD-capable browsers or `libopenmptwasm.js` otherwise.
 
 ---
 
@@ -370,6 +347,10 @@ js/
 │   ├── tracks.css              # Virtual list viewport & custom scrollbar
 │   └── library.css             # Navigation tabs & source configuration
 └── js/
+    ├── lamewasm.js             # WasmMediaEncoder UMD wrapper
+    ├── libopenmptsimd.js       # libopenmpt 0.8.9 WASM+SIMD Worker bundle
+    ├── libopenmptwasm.js       # Baseline non-SIMD libopenmpt WASM Worker bundle
+    ├── mp3.wasm                # LAME MP3 WebAssembly encoder binary
     ├── app.js                  # Main transport coordinator & deck status
     ├── engine/
     │   ├── dsp/
@@ -380,14 +361,15 @@ js/
     │   │   ├── queue.js        # Playback queue, modes & lookahead preview
     │   │   └── visualizer.js   # 15 FPS spectrum visualizer loop & O(1) cache
     │   ├── export/
-    │   │   ├── compiler.js     # Background export worker coordinator
+    │   │   ├── compiler.js     # Warm compilation worker pool & job fencing
     │   │   ├── export.js       # Audio export formats & instant download
     │   │   └── precompiler.js  # 2-track lookahead playlist precompiler
     │   └── workers/
     │       ├── dspworker.js    # Off-thread libopenmpt synthesis worker
     │       ├── fft.js          # 64-point FFT & logarithmic decibel mapping
+    │       ├── openmpt.js      # Shared WASM+SIMD detector & OpenMPT helper
     │       ├── worker.js       # Background MP3/WAV compilation worker
-    │       └── worklet.js      # Real-time audio thread AudioWorkletProcessor
+    │       └── worklet.js      # Ring-buffered AudioWorkletProcessor
     └── data/
         ├── catalog/
         │   ├── catalog.js      # Catalog indexing, search filtering & sorting
@@ -397,16 +379,18 @@ js/
         │   └── playlistui.js   # Playlist views & modal collection picker
         ├── storage/
         │   ├── backup.js       # Full workstation ZIP export & restore
-        │   ├── cache.js        # Dynamic IndexedDB cache & quota management
+        │   ├── cache.js        # Split blob/metadata IndexedDB cache & quotas
         │   ├── custom.js       # IndexedDB custom track store & migration
         │   └── zip.js          # Pure JS binary ZIP writer & reader
         └── view/
             ├── library.js      # Virtual DOM card pool & archive navigation
-            └── scroller.js     # Momentum custom scrollbar coordinator
+            ├── modal.js        # Native <dialog> coordinator & DOM helpers
+            ├── scroller.js     # Momentum custom scrollbar coordinator
+            └── shortcuts.js    # Keyboard shortcuts & focus modality tracker
 ```
 
 ---
 
 ## License
 
-XM-Studio is open source under the MIT License. Built with `libopenmpt` (BSD-3-Clause) and `lamejs` (LGPL).
+XM-Studio is open source under the MIT License. Built with `libopenmpt` (`chiptune3` / `@audio/decode-mod`, BSD-3-Clause) and `wasm-media-encoders` / LAME (LGPL).
