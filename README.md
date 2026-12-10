@@ -55,10 +55,10 @@ XM-Studio provides global desktop keyboard navigation for workstation transport,
 Tracker modules are song instructions plus samples, not linear audio streams. Real-time software synthesis drains mobile batteries, while encoding a full MP3 before starting causes awkward delays. XM-Studio solves both with a three-phase pipeline:
 
 ```mermaid
-flowchart LR
-  A["Select Track"] --> B["Phase 1: Live DSP\ndspworker.js to worklet.js\n0 ms Instant Start"]
-  A --> C["Phase 2: Background Compile\nworker.js + mp3.wasm + fft.js\n18,432-Sample Batches"]
-  C --> D["Phase 3: Native Handoff\nnativeAudio (15 ms Ramp)\n0% DSP CPU"]
+flowchart TD
+  SEL["Select Track"] --> P1["Phase 1: Live DSP<br/>dspworker to worklet<br/>0 ms Instant Sound"]
+  SEL --> P2["Phase 2: Background Compile<br/>worker + mp3.wasm + fft<br/>18,432-sample batches"]
+  P2 --> P3["Phase 3: Native Handoff<br/>nativeAudio (15 ms ramp)<br/>0% DSP CPU"]
 ```
 
 | Phase | Deck Status | Pipeline | Benefit |
@@ -74,14 +74,20 @@ flowchart LR
 ### Multithreaded DSP & Audio Graph
 
 ```mermaid
-flowchart LR
-  DSP["dspworker.js\n(OpenMPT WASM)"] -->|MessagePort| WK["worklet.js\n(32-Slot Ring Buffer)"]
+flowchart TD
+  subgraph Sources ["Audio Sources"]
+    DSP["dspworker (OpenMPT WASM)"] -->|MessagePort| WK["worklet (Ring Buffer)"]
+    NA["nativeAudio (CORS / Blob)"]
+  end
+
   WK --> WG["workletGain"]
-  NA["nativeAudio\n(CORS / Blob)"] --> NG["nativeGainNode"]
+  NA --> NG["nativeGainNode"]
+
   WG --> MG["Master Gain"]
   NG --> MG
-  MG --> HP["25 Hz Highpass\n(Q = 0.707)"]
-  HP --> AN["Analyser\n(64-pt FFT)"]
+
+  MG --> HP["25 Hz Highpass Filter"]
+  HP --> AN["Analyser (64-pt FFT)"]
   AN --> OUT["Audio Output"]
 ```
 
@@ -102,22 +108,22 @@ flowchart LR
 ### Background Compilation & Lookahead Pipeline
 
 ```mermaid
-flowchart LR
+flowchart TD
   subgraph Queue ["Playback Queue"]
     T0["Active Track N"]
     T1["Upcoming Track N+1"]
     T2["Upcoming Track N+2"]
   end
 
-  T0 -->|Instant Sound| LIVE["dspworker.js + worklet.js\nReal-Time DSP (Phase 1)"]
-  T0 -->|Active Compile| WRK["Warm Worker Pool\nworker.js (Phase 2)"]
-  T1 & T2 -.->|Serial Precompile| WRK
+  T0 -->|Instant Sound| LIVE["dspworker + worklet<br/>Phase 1 Live DSP"]
+  T0 -->|Active Compile| WRK["Warm Worker Pool<br/>worker.js"]
+  T1 & T2 -.->|Serial Lookahead| WRK
 
-  WRK --> ENC["WasmMediaEncoder\nmp3.wasm (Float32 Direct)"]
-  WRK --> FFT["Radix-2 FFT\nfft.js (28 Bands)"]
+  WRK --> ENC["WasmMediaEncoder<br/>mp3.wasm"]
+  WRK --> FFT["Radix-2 FFT<br/>28 Bands"]
 
-  ENC & FFT --> IDB[("IndexedDB Cache\ncompiled_songs (Blobs)\ncompiled_meta (Records)")]
-  IDB -->|Phase 3 Handoff| NAT["nativeAudio (0% DSP CPU)"]
+  ENC & FFT --> IDB[("IndexedDB Cache<br/>songs + meta")]
+  IDB -->|Phase 3 Handoff| NAT["nativeAudio<br/>0% DSP CPU"]
 ```
 
 * **Warm Worker Pool:** compiler.js keeps a single initialized Web Worker alive across active and lookahead renders with jobId fencing, eliminating ~1.7 MB of WASM re-parsing between songs while aborting instantly on user skips.
