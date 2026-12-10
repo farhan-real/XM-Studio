@@ -247,7 +247,7 @@ input[type="range"] {
   border: 1px solid var(--border-subtle);
 }
 
-input[type="range"]:focus-visible {
+html.keyboard-nav input[type="range"]:focus-visible {
   outline: 2px solid var(--accent-light);
   outline-offset: 4px;
 }

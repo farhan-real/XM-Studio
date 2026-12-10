@@ -190,7 +190,40 @@
     }
   }
 
-  window.addEventListener('keydown', handleKeyDown);
+  function setKeyboardModality(active) {
+    document.documentElement.classList.toggle('keyboard-nav', active);
+  }
+
+  window.addEventListener('pointerdown', () => {
+    setKeyboardModality(false);
+  }, true);
+
+  window.addEventListener('click', (e) => {
+    if (document.documentElement.classList.contains('keyboard-nav')) return;
+    if (e.detail === 0) return;
+    const target = e.target && e.target.closest ? e.target.closest('button, input[type="range"]') : null;
+    if (target && typeof target.blur === 'function') target.blur();
+  }, true);
+
+  window.addEventListener('change', (e) => {
+    if (document.documentElement.classList.contains('keyboard-nav')) return;
+    const target = e.target;
+    if (target && target.tagName === 'INPUT' && target.type === 'range' && typeof target.blur === 'function') {
+      target.blur();
+    }
+  }, true);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      setKeyboardModality(true);
+    } else if (
+      (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'End') &&
+      e.target && e.target.closest && e.target.closest('[role="tablist"], [role="radiogroup"], dialog[open]')
+    ) {
+      setKeyboardModality(true);
+    }
+    handleKeyDown(e);
+  });
 
   window.XMShortcuts = {
     openHelp: openHelpModal,
