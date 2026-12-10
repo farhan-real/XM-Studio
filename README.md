@@ -134,16 +134,16 @@ flowchart LR
     RAW["Raw Module<br/>ArrayBuffer"]
   end
 
-  subgraph Worker ["2. worker.js (Warm Worker)"]
+  subgraph Worker ["2. Worker Pool"]
     direction TB
-    MPT["openmpt.js<br/>WASM + SIMD"] -->|Float32 PCM| ENC["WasmMediaEncoder<br/>mp3.wasm (320k)"]
+    MPT["openmpt.js<br/>WASM + SIMD"] -->|Float32 PCM| ENC["WASM Encoder<br/>mp3.wasm (320k)"]
     MPT -->|Mono Mix| FFT["fft.js<br/>64-pt Radix-2"]
   end
 
-  subgraph Storage ["3. IndexedDB Cache"]
+  subgraph Storage ["3. IDB Cache"]
     direction TB
     ENC --> BLOB[("compiled_songs<br/>Audio Blob")]
-    FFT --> META[("compiled_meta<br/>visData + Timing")]
+    FFT --> META[("compiled_meta<br/>visData + Specs")]
   end
 
   Input --> Worker --> Storage
@@ -188,7 +188,7 @@ flowchart LR
 
   subgraph Exec ["3. Cache & Quotas"]
     direction TB
-    HIT -->|Miss| COM["Compile Lookahead<br/>AbortController"]
+    HIT -->|Miss| COM["Compile Next<br/>Abortable Job"]
     HIT -->|Hit| RDY["Ready in Cache"]
     COM --> QTA["Quota Manager<br/>35 Global / 10 PL"]
   end
