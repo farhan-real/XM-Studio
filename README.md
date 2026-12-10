@@ -56,18 +56,18 @@ Tracker modules are song instructions with instrument samples, not linear audio 
 
 ```mermaid
 flowchart LR
-  subgraph S1 ["1. Selection"]
-    SEL["Track Selected<br/>Raw Module"]
+  subgraph S1 ["1. Input"]
+    SEL["Track Load<br/>Module File"]
   end
 
-  subgraph S2 ["2. Dual Engines"]
+  subgraph S2 ["2. Engines"]
     direction TB
-    P1["Phase 1: Live<br/>dspworker.js<br/>0 ms Sound"]
-    P2["Phase 2: Render<br/>worker.js<br/>mp3.wasm + FFT"]
+    P1["Phase 1<br/>dspworker.js<br/>0 ms Audio"]
+    P2["Phase 2<br/>worker.js<br/>mp3.wasm<br/>+ FFT"]
   end
 
-  subgraph S3 ["3. Native Audio"]
-    P3["Phase 3: Native<br/>nativeAudio<br/>0% DSP CPU"]
+  subgraph S3 ["3. Native"]
+    P3["Phase 3<br/>nativeAudio<br/>0% DSP CPU"]
   end
 
   SEL --> P1
@@ -89,23 +89,23 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  subgraph Inputs ["1. Audio Inputs"]
+  subgraph Inputs ["1. Inputs"]
     direction TB
-    DSP["dspworker.js<br/>OpenMPT WASM"] -->|MessagePort| WK["worklet.js<br/>32-Slot Ring"]
+    DSP["dspworker.js<br/>OpenMPT"] -->|Port| WK["worklet.js<br/>Ring Buffer"]
     NA["nativeAudio<br/>CORS Stream"]
   end
 
-  subgraph Mix ["2. Gain Staging"]
+  subgraph Mix ["2. Mix"]
     direction TB
     WK --> WG["workletGain<br/>15 ms Ramp"]
-    NA --> NG["nativeGainNode<br/>Muted Pre-Seek"]
-    WG & NG --> MG["Master Gain<br/>Volume Fader"]
+    NA --> NG["nativeGain<br/>Muted Seek"]
+    WG & NG --> MG["Master Gain<br/>Fader"]
   end
 
-  subgraph Out ["3. Output Chain"]
+  subgraph Out ["3. Output"]
     direction TB
-    MG --> HP["25 Hz Highpass<br/>DC Block (Q=0.707)"]
-    HP --> AN["AnalyserNode<br/>64-Point FFT"]
+    MG --> HP["25 Hz Filter<br/>DC Block<br/>Q = 0.707"]
+    HP --> AN["Analyser<br/>64-pt FFT"]
     AN --> SPK["Audio Output<br/>Speakers"]
   end
 ```
@@ -128,20 +128,20 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  subgraph Input ["1. Raw Source"]
-    RAW["Raw Module<br/>ArrayBuffer"]
+  subgraph Input ["1. Source"]
+    RAW["Raw Module<br/>Buffer"]
   end
 
-  subgraph Worker ["2. Worker Pool"]
+  subgraph Worker ["2. Worker"]
     direction TB
-    MPT["openmpt.js<br/>WASM + SIMD"] -->|Float32 PCM| ENC["WASM Encoder<br/>mp3.wasm (320k)"]
-    MPT -->|Mono Mix| FFT["fft.js<br/>64-pt Radix-2"]
+    MPT["openmpt.js<br/>WASM SIMD"] -->|Float32| ENC["WASM LAME<br/>mp3.wasm<br/>320 kbps"]
+    MPT -->|Mono Mix| FFT["fft.js<br/>64-pt FFT"]
   end
 
-  subgraph Storage ["3. IDB Cache"]
+  subgraph Storage ["3. IDB"]
     direction TB
-    ENC -->|MP3 / WAV| BLOB[("compiled_songs<br/>Audio Blob")]
-    FFT -->|28-Band FFT| META[("compiled_meta<br/>visData + Specs")]
+    ENC -->|MP3 / WAV| BLOB[("Audio Blobs<br/>compiled")]
+    FFT -->|28 Bands| META[("Metadata<br/>visData")]
   end
 
   RAW -->|Transfer| MPT
@@ -170,25 +170,25 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  subgraph Queue ["1. Playlist Queue"]
+  subgraph Queue ["1. Queue"]
     direction TB
-    T0["Track N<br/>Active Playback"]
-    T1["Track N+1<br/>Next in Queue"]
-    T2["Track N+2<br/>Lookahead Target"]
+    T0["Track N<br/>Playing"]
+    T1["Track N+1<br/>Next"]
+    T2["Track N+2<br/>Lookahead"]
   end
 
-  subgraph Gate ["2. Gating Checks"]
+  subgraph Gate ["2. Gate"]
     direction TB
-    PWR["Battery >= 15%<br/>& Tab Visible?"]
-    PWR -->|Yes| HIT{"IndexedDB<br/>Cache Check"}
+    PWR["Power Check<br/>Bat >= 15%"]
+    PWR -->|Yes| HIT{"IDB Cache<br/>Check"}
     PWR -->|No| SLP["Pause Task"]
   end
 
-  subgraph Exec ["3. Cache & Quotas"]
+  subgraph Exec ["3. Exec"]
     direction TB
-    HIT -->|Miss| COM["Compile Next<br/>Abortable Job"]
-    HIT -->|Hit| RDY["Ready in Cache"]
-    COM --> QTA["Quota Manager<br/>35 Global / 10 PL"]
+    HIT -->|Miss| COM["Precompile<br/>Worker Job"]
+    HIT -->|Hit| RDY["Cache Hit<br/>Ready"]
+    COM --> QTA["Quota Check<br/>35 Global<br/>10 per PL"]
   end
 
   T1 & T2 --> PWR
