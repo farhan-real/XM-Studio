@@ -71,7 +71,7 @@ flowchart LR
 
 ## Architecture & Optimizations
 
-### Audio Engine & Multithreaded DSP
+### Multithreaded DSP & Audio Graph
 
 ```mermaid
 flowchart LR
@@ -85,43 +85,72 @@ flowchart LR
   AN --> OUT["Audio Output"]
 ```
 
-* **Zero Main-Thread DSP:** dspworker.js and worklet.js keep 100% of synthesis off the UI thread without deprecated ScriptProcessorNode APIs, synthesizing natively at 48 kHz with interactive latency hints.
-* **Automatic SIMD Routing:** At worker boot, openmpt.js checks WebAssembly.validate for v128 SIMD support, loading libopenmptsimd.js on modern Chromium, Brave, Firefox, and Safari or libopenmptwasm.js on non-SIMD targets via event-driven init (zero polling).
-* **Ring-Buffered Audio Thread:** worklet.js uses a fixed 32-slot circular ring buffer, vectorized Float32Array.set output copies, a pendingChunks pull-flooding guard, and automatic underrun recovery.
-* **Fast Transfers & Linear Timing:** dspworker.js copies HEAPF32 PCM in ~0.03 ms (Float32Array.set), pre-allocates 4,096-frame left/right WASM buffers, and tracks linear time (renderedFrames / sampleRate) without pattern-row jitter.
-* **Signal Cleanup & Strict Metadata:** A 25 Hz biquad highpass (Q = 0.707) strips DC bias; meta.js reads tracker and type_long tags (such as FASTTRACKER 2 V1.04, PROTRACKER 2.3D, IMPULSE TRACKER 2.14, and SCREAM TRACKER 3.20) and raises explicit errors on missing metadata or unknown formats.
-* **CORS-Enabled Native Streams:** Setting crossorigin="anonymous" on nativeAudio unlocks hardware playback and full Web Audio spectrum analysis for remote CORS-enabled .flac, .ogg, .opus, .mp3, .m4a, and .wav streams, with automatic URL.revokeObjectURL cleanup.
+* **Zero Main-Thread Synthesis:** 100% of OpenMPT audio generation runs in dspworker.js and worklet.js over a zero-copy MessagePort at 48,000 Hz with interactive latency hints, eliminating ScriptProcessorNode deprecation warnings and main-thread audio stalls.
+* **Automatic SIMD Routing:** openmpt.js probes WebAssembly.validate for v128 SIMD support at boot. Modern Chromium, Brave, Firefox, and Safari instances load libopenmptsimd.js (0.8.9 with SIMD), while non-SIMD environments load libopenmptwasm.js, all using event-driven readiness with zero polling.
+* **Ring-Buffered Audio Worklet:** worklet.js runs a fixed 32-slot circular ring buffer, vectorized Float32Array.set copies to hardware buffers, a pendingChunks guard to prevent over-pulling, and automatic zero-fill underrun recovery to survive GC pauses.
+* **Low-Latency Memory Transfers:** dspworker.js extracts HEAPF32 PCM chunks in ~0.03 ms via Float32Array.set, pre-allocates 4,096-frame WASM scratch buffers to stop heap churn, and measures continuous linear time (renderedFrames / sampleRate) to eliminate pattern-row quantization jitter.
+* **DC Filtering & Loud Validation:** A 25 Hz biquad highpass filter (Q = 0.707) strips retro hardware infrasound before the master gain stage. meta.js inspects tracker and type_long metadata (such as FastTracker 2, ProTracker 2.3D, Impulse Tracker 2.14, or Scream Tracker 3.20) and fails with explicit errors on unresolvable files instead of using silent fallbacks.
+* **CORS-Enabled Hardware Audio:** Setting crossorigin="anonymous" on nativeAudio allows remote CORS-enabled .flac, .ogg, .opus, .mp3, .m4a, and .wav streams to feed MediaElementAudioSourceNode without browser zero-output security blocks, complete with URL.revokeObjectURL lifecycle cleanup.
 
-### Native Handoff Alignment
+### Native Handoff & Latency Alignment
 
-* **Latency Offsets:** Compensates for LAME's 528-sample MDCT priming delay (≈11 ms at 48 kHz via ENCODER_DELAY = 0.011; 0 ms for WAV) plus a 34 ms browser media start lead (PLAY_START_LEAD = 0.034).
-* **Muted Pre-Seek & 15 ms Ramp:** nativeAudio seeks while muted (gain 0.0) to eliminate the 150 ms seek dropout, then crossfades with a 15 ms linear ramp anchored to the active AudioParam value to avoid -3 dB dips and comb filtering.
-* **Isolated Gain & Fixed Rate:** Keeps playbackRate fixed at 1.0× (avoiding WSOLA resampler chirps) and separates workletGain from nativeGainNode so transitions never affect master volume.
+* **Sub-Frame Offset Compensation:** Compensates for LAME's 528-sample MDCT filterbank priming delay (≈11 ms at 48 kHz via ENCODER_DELAY = 0.011, zero for uncompressed WAV) and an empirical 34 ms browser media start lead (PLAY_START_LEAD = 0.034).
+* **Muted Pre-Seek:** nativeAudio pre-seeks to the aligned position while muted (gain 0.0) before starting playback, eliminating the standard 150 ms seek dropout.
+* **Linear De-Clicking Ramp:** A 15 ms linear crossfade anchored directly to instantaneous AudioParam values transitions workletGain to nativeGainNode without a -3 dB volume dip or comb filtering.
+* **WSOLA Chirp Prevention:** Keeps playbackRate locked at 1.0× to avoid browser time-stretch artifacts. Separate workletGain and nativeGainNode stages allow stream crossfading without disturbing master volume fader levels.
 
-### Compilation, Spectrum FFT & Lookahead
+### Background Compilation & Lookahead Pipeline
 
-* **Warm Worker Pool:** compiler.js reuses a single initialized Web Worker across active and lookahead jobs with jobId fencing, eliminating ~1.7 MB WASM re-parsing between tracks while preempting immediately on cancel.
-* **Direct Float32 MP3 Encoding:** worker.js passes 18,432-sample (16× 1152) Float32Array WASM heap views straight into WasmMediaEncoder (lamewasm.js + mp3.wasm), running ~4.6× faster than pure-JS lamejs with zero float-to-int16 conversion loop.
-* **Decoupled 64-Point FFT:** fft.js separates spectrum extraction from encoding (eliminating millions of % 64 modulo ops) and uses a precomputed Hann window, bit-reversal tables, and a logarithmic binMap to map 28 bands from -100 to -30 dB (0..255 via 10 log10 P - 30.103).
-* **Serial 2-Track Lookahead:** precompiler.js compiles upcoming playlist tracks N+1 and N+2 sequentially with AbortController preemption, following deterministic shuffle order and pausing below 15% battery or when the tab is hidden.
+```mermaid
+flowchart LR
+  subgraph Queue ["Playback Queue"]
+    T0["Active Track N"]
+    T1["Upcoming Track N+1"]
+    T2["Upcoming Track N+2"]
+  end
 
-### Visualizer, Virtual List & Input
+  T0 -->|Instant Sound| LIVE["dspworker.js + worklet.js\nReal-Time DSP (Phase 1)"]
+  T0 -->|Active Compile| WRK["Warm Worker Pool\nworker.js (Phase 2)"]
+  T1 & T2 -.->|Serial Precompile| WRK
 
-* **Paced 15 FPS Visualizer:** visualizer.js reads O(1) byte offsets from visData during native playback, caps redraws at 15 FPS (~67 ms, cutting ~83% of GPU draws) and 1.25× DPR (>60% fill-rate savings), mounts Uint8Array caches zero-copy, skips idle clears, throttles during scroll, sleeps rAF when hidden, uses `{ alpha: false }` with imageSmoothingEnabled disabled, and clears immediately on btnUnload or stop.
-* **Recycled 32-Card Pool & Momentum Scroll:** library.js renders 5,000+ songs by recycling 32 translate3d card nodes with cached format/favorite slot flags and container-level event delegation; scroller.js batches touch momentum in requestAnimationFrame (0.94 decay) with post-drag click suppression.
-* **Keyboard Focus & Native Dialogs:** shortcuts.js restricts focus outlines to keyboard navigation (Tab, tablists, radiogroups, open dialogs), blurs clicked buttons and sliders, and disables mobile tap flashes; modal.js handles native `<dialog>` top-layer exit transitions.
+  WRK --> ENC["WasmMediaEncoder\nmp3.wasm (Float32 Direct)"]
+  WRK --> FFT["Radix-2 FFT\nfft.js (28 Bands)"]
 
-### Storage, Quotas & Workstation Backup
+  ENC & FFT --> IDB[("IndexedDB Cache\ncompiled_songs (Blobs)\ncompiled_meta (Records)")]
+  IDB -->|Phase 3 Handoff| NAT["nativeAudio (0% DSP CPU)"]
+```
 
-* **Split Blob & Metadata Cache:** cache.js separates ~200-byte metadata (compiled_meta) from audio blobs (compiled_songs) so startup pruning and LRU updates never deserialize up to 210 MB of blobs, while enforcing a 35-song global ceiling, 10 songs per playlist, 3 recent playlists, dynamic migrations (oldVersion < newVersion), and stale XM/MOD/IT eviction.
-* **Low-RAM Catalog & Fast Lookups:** custom.js and catalog.js strip blobs from RAM (loading on demand), pre-index lowercase search strings (artist\0title\0folder), and back favorites with an in-memory Set while playlist.js heals legacy metadata.
-* **Streaming ZIP Backup:** zip.js exports and restores full workstations (custom audio, playlists, favorites, and sources) using slicing-by-8 CRC-32 tables and browser DecompressionStream (deflate-raw).
+* **Warm Worker Pool:** compiler.js keeps a single initialized Web Worker alive across active and lookahead renders with jobId fencing, eliminating ~1.7 MB of WASM re-parsing between songs while aborting instantly on user skips.
+* **Direct Float32 WASM MP3 Encoding:** worker.js feeds 18,432-sample (16× 1152) Float32Array WASM heap views straight into WasmMediaEncoder (lamewasm.js + mp3.wasm), encoding ~4.6× faster than pure-JS encoders and skipping float-to-int16 conversion entirely.
+* **Decoupled Spectrum FFT:** fft.js separates spectrum analysis from audio encoding to eliminate millions of modulo operations. A 64-point Radix-2 FFT with precomputed Hann window and bit-reversal tables extracts 28 frequency bands calibrated from -100 to -30 dB (0..255) via direct power-domain math (10 log10 P - 30.103).
+* **Serial Lookahead Precompiler:** precompiler.js pre-renders tracks N+1 and N+2 sequentially in the background using AbortController preemption. It mirrors deterministic shuffle sequences when Random mode is active and pauses when battery drops below 15% or the browser tab is hidden.
 
-### Deck Controls & Background OS Integration
+### Spectrum Analysis & Canvas Visualizer
 
-* **Status & Channel Badges:** Right-aligned status cluster shows PLAYBACK (ENGINE green, MP3/WAV sky-blue, IDLE) and COMPILE (COMPILING % gold, READY green, IDLE), paired with streamlined channel badges (32CH, 16CH, 4CH, 2CH).
-* **Controls & Mobile Miniplayer:** Includes an interactive timeline scrubber, master volume/mute fader, four playback modes (STOP, NEXT, LOOP, RAND), deck favorite/playlist/random/locate controls, and a docked mobile miniplayer that expands on tap.
-* **OS Integration:** background.js mounts a silent in-memory PCM WAV carrier loop for mobile background focus, updates tab speaker icons and title (▶ Song Title - Artist), and binds lock-screen/Bluetooth MediaSession controls (play, pause, previous, next, stop, seekto, skip) with SVG and 192/512 PNG artwork.
+* **O(1) Precomputed Cache Lookup:** visualizer.js reads spectrum frames directly from visData byte offsets during native playback, bypassing live audio thread polling and real-time FFT calculations.
+* **15 FPS Hardware Throttle:** Redraws are capped at 15 FPS (~67 ms interval) and pixel density is clamped to 1.25× DPR, eliminating up to 83% of redundant draw calls and saving over 60% of GPU fill-rate overhead on mobile displays.
+* **Zero-Allocation Rendering:** Mounts precomputed spectrum typed arrays directly without buffer cloning, skips redraws on silent idle frames, pauses rendering during touch scrolls, and sleeps requestAnimationFrame entirely when the page is hidden.
+* **Opaque Rasterization:** Canvas uses an opaque context ({ alpha: false }) with imageSmoothingEnabled disabled for direct GPU blitting, and clears spectrum bars immediately on song unload or stop.
+
+### Virtual DOM & Interaction Physics
+
+* **Recycled 32-Node Card Pool:** library.js manages 5,000+ tracks by recycling a fixed pool of 32 translate3d DOM cards. Format badges and favorite stars are diff-checked on card instances to skip redundant DOM mutations.
+* **Single-Node Event Delegation:** Archive, Playlist, and Source panels delegate click and action events at the container level, avoiding thousands of per-card event listener closures.
+* **Custom Momentum Scroller:** scroller.js executes touch momentum physics inside requestAnimationFrame with an exponential decay factor of 0.94 and suppresses accidental track clicks after touch drags.
+* **Modal Architecture & Focus Modality:** shortcuts.js tracks keyboard versus pointer modality, scoping focus outlines strictly to keyboard navigation (Tab, arrow keys in tablists or radiogroups) and auto-blurring buttons or sliders after pointer interactions. modal.js coordinates native `<dialog>` top-layer exit animations.
+
+### Storage Tiering & Self-Healing Cache
+
+* **Split Metadata & Blob Stores:** cache.js stores lightweight ~200-byte records in compiled_meta and binary payloads in compiled_songs. Startup cache pruning and LRU timestamp updates query only metadata, avoiding deserializing up to 210 MB of audio blobs into memory.
+* **Three-Tier Quota Management:** Enforces a 35-song global ceiling (~210 MB limit), 10 songs per playlist quota, and retention of the 3 most-recent playlists. Dynamic database migrations (oldVersion < newVersion) reset schemas safely, and cache initialization purges stale generic engine records.
+* **Low-RAM Catalog Indexing:** custom.js and catalog.js keep audio blobs out of JavaScript heap memory, loading them from IndexedDB strictly on demand. Lowercase search strings (artist\0title\0folder) and favorites are pre-indexed in memory Sets for sub-millisecond filtering.
+* **Streaming ZIP Workstation Backup:** zip.js exports and restores custom tracks, playlists, favorites, and folder configurations using slicing-by-8 CRC-32 tables and native browser DecompressionStream (deflate-raw).
+
+### Workstation Deck & Background Audio Focus
+
+* **Dual Status Cluster:** Dedicated status badges display PLAYBACK state (ENGINE in green, MP3 or WAV in sky-blue, or IDLE in slate) alongside live COMPILE progress (COMPILING % with gold pulse, READY in green, or IDLE), paired with channel count badges (32CH, 16CH, 4CH, 2CH).
+* **Transport Deck & Docked Miniplayer:** Features interactive scrubbers, volume fader with mute toggle, four playback modes (STOP, NEXT, LOOP, RAND), deck action shortcuts, and a docked mobile miniplayer that expands to the full deck on touch.
+* **Audio Focus Carrier:** background.js runs a silent in-memory PCM WAV carrier loop that keeps mobile audio threads active in the background, updates browser tab audio indicators and titles (â–¶ Song Title - Artist), and synchronizes lock-screen MediaSession controls with SVG and 192/512 PNG artwork.
 
 ---
 ## Supported Formats
