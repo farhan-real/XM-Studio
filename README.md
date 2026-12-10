@@ -52,13 +52,28 @@ XM-Studio provides global desktop keyboard navigation for workstation transport,
 
 ## Three-Phase Playback Pipeline
 
-Tracker modules are song instructions plus samples, not linear audio streams. Real-time software synthesis drains mobile batteries, while encoding a full MP3 before starting causes awkward delays. XM-Studio solves both with a three-phase pipeline:
+Tracker modules are song instructions with instrument samples, not linear audio files. Real-time software synthesis drains mobile batteries, while waiting for a full MP3 export causes noticeable startup delay. XM-Studio solves both with a three-phase pipeline:
 
 ```mermaid
-flowchart TD
-  SEL["Select Track"] --> P1["Phase 1: Live DSP<br/>dspworker to worklet<br/>0 ms Instant Sound"]
-  SEL --> P2["Phase 2: Background Compile<br/>worker + mp3.wasm + fft<br/>18,432-sample batches"]
-  P2 --> P3["Phase 3: Native Handoff<br/>nativeAudio (15 ms ramp)<br/>0% DSP CPU"]
+flowchart LR
+  subgraph S1 ["1. User Selection"]
+    SEL["Track Selected<br/>Tracker Module"]
+  end
+
+  subgraph S2 ["2. Dual Engines"]
+    direction TB
+    P1["Phase 1: Live DSP<br/>dspworker to worklet<br/>0 ms Instant Sound"]
+    P2["Phase 2: Compile<br/>worker + mp3.wasm<br/>18,432-Sample Batches"]
+  end
+
+  subgraph S3 ["3. Native Stream"]
+    P3["Phase 3: Handoff<br/>nativeAudio (15 ms)<br/>0% DSP CPU"]
+  end
+
+  SEL --> P1
+  SEL --> P2
+  P2 --> P3
+  P1 -.->|Zero-CPU Handoff| P3
 ```
 
 | Phase | Deck Status | Pipeline | Benefit |
@@ -68,27 +83,33 @@ flowchart TD
 | **3. Native Handoff** | PLAYBACK: MP3 / WAV (blue), COMPILE: READY (green) | nativeAudio pre-seeks while muted to the phase-aligned timestamp and takes over via a 15 ms linear ramp; the DSP worker stops. | Drops DSP CPU to **0%** to save battery. |
 
 ---
-
 ## Architecture & Optimizations
 
 ### Multithreaded DSP & Audio Graph
 
 ```mermaid
-flowchart TD
-  subgraph Sources ["Audio Sources"]
-    DSP["dspworker (OpenMPT WASM)"] -->|MessagePort| WK["worklet (Ring Buffer)"]
-    NA["nativeAudio (CORS / Blob)"]
+flowchart LR
+  subgraph Inputs ["1. Audio Inputs"]
+    direction TB
+    DSP["dspworker.js<br/>OpenMPT WASM"] -->|MessagePort| WK["worklet.js<br/>32-Slot Ring"]
+    NA["nativeAudio<br/>CORS Stream"]
   end
 
-  WK --> WG["workletGain"]
-  NA --> NG["nativeGainNode"]
+  subgraph Mix ["2. Gain Staging"]
+    direction TB
+    WK --> WG["workletGain<br/>15 ms Ramp"]
+    NA --> NG["nativeGainNode<br/>Muted Pre-Seek"]
+    WG & NG --> MG["Master Gain<br/>Volume Fader"]
+  end
 
-  WG --> MG["Master Gain"]
-  NG --> MG
+  subgraph Out ["3. Output Chain"]
+    direction TB
+    MG --> HP["25 Hz Highpass<br/>DC Block (Q=0.707)"]
+    HP --> AN["AnalyserNode<br/>64-Point FFT"]
+    AN --> SPK["Audio Output<br/>Speakers"]
+  end
 
-  MG --> HP["25 Hz Highpass Filter"]
-  HP --> AN["Analyser (64-pt FFT)"]
-  AN --> OUT["Audio Output"]
+  Inputs --> Mix --> Out
 ```
 
 * **Zero Main-Thread Synthesis:** 100% of OpenMPT audio generation runs in dspworker.js and worklet.js over a zero-copy MessagePort at 48,000 Hz with interactive latency hints, eliminating ScriptProcessorNode deprecation warnings and main-thread audio stalls.
@@ -108,22 +129,24 @@ flowchart TD
 ### Background Compilation & Lookahead Pipeline
 
 ```mermaid
-flowchart TD
-  subgraph Queue ["Playback Queue"]
-    T0["Active Track N"]
-    T1["Upcoming Track N+1"]
-    T2["Upcoming Track N+2"]
+flowchart LR
+  subgraph Input ["1. Raw Source"]
+    RAW["Raw Module<br/>ArrayBuffer"]
   end
 
-  T0 -->|Instant Sound| LIVE["dspworker + worklet<br/>Phase 1 Live DSP"]
-  T0 -->|Active Compile| WRK["Warm Worker Pool<br/>worker.js"]
-  T1 & T2 -.->|Serial Lookahead| WRK
+  subgraph Worker ["2. worker.js (Warm Worker)"]
+    direction TB
+    MPT["openmpt.js<br/>WASM + SIMD"] -->|Float32 PCM| ENC["WasmMediaEncoder<br/>mp3.wasm (320k)"]
+    MPT -->|Mono Mix| FFT["fft.js<br/>64-pt Radix-2"]
+  end
 
-  WRK --> ENC["WasmMediaEncoder<br/>mp3.wasm"]
-  WRK --> FFT["Radix-2 FFT<br/>28 Bands"]
+  subgraph Storage ["3. IndexedDB Cache"]
+    direction TB
+    ENC --> BLOB[("compiled_songs<br/>Audio Blob")]
+    FFT --> META[("compiled_meta<br/>visData + Timing")]
+  end
 
-  ENC & FFT --> IDB[("IndexedDB Cache<br/>songs + meta")]
-  IDB -->|Phase 3 Handoff| NAT["nativeAudio<br/>0% DSP CPU"]
+  Input --> Worker --> Storage
 ```
 
 * **Warm Worker Pool:** compiler.js keeps a single initialized Web Worker alive across active and lookahead renders with jobId fencing, eliminating ~1.7 MB of WASM re-parsing between songs while aborting instantly on user skips.
@@ -145,7 +168,33 @@ flowchart TD
 * **Custom Momentum Scroller:** scroller.js executes touch momentum physics inside requestAnimationFrame with an exponential decay factor of 0.94 and suppresses accidental track clicks after touch drags.
 * **Modal Architecture & Focus Modality:** shortcuts.js tracks keyboard versus pointer modality, scoping focus outlines strictly to keyboard navigation (Tab, arrow keys in tablists or radiogroups) and auto-blurring buttons or sliders after pointer interactions. modal.js coordinates native `<dialog>` top-layer exit animations.
 
-### Storage Tiering & Self-Healing Cache
+### Storage Tiering & Lookahead Cache Lifecycle
+
+```mermaid
+flowchart LR
+  subgraph Queue ["1. Playlist Queue"]
+    direction TB
+    T0["Track N<br/>Active Playback"]
+    T1["Track N+1<br/>Next in Queue"]
+    T2["Track N+2<br/>Lookahead Target"]
+  end
+
+  subgraph Gate ["2. Gating Checks"]
+    direction TB
+    PWR["Battery >= 15%<br/>& Tab Visible?"]
+    PWR -->|Yes| HIT{"IndexedDB<br/>Cache Check"}
+    PWR -->|No| SLP["Pause Task"]
+  end
+
+  subgraph Exec ["3. Cache & Quotas"]
+    direction TB
+    HIT -->|Miss| COM["Compile Lookahead<br/>AbortController"]
+    HIT -->|Hit| RDY["Ready in Cache"]
+    COM --> QTA["Quota Manager<br/>35 Global / 10 PL"]
+  end
+
+  Queue --> Gate --> Exec
+```
 
 * **Split Metadata & Blob Stores:** cache.js stores lightweight ~200-byte records in compiled_meta and binary payloads in compiled_songs. Startup cache pruning and LRU timestamp updates query only metadata, avoiding deserializing up to 210 MB of audio blobs into memory.
 * **Three-Tier Quota Management:** Enforces a 35-song global ceiling (~210 MB limit), 10 songs per playlist quota, and retention of the 3 most-recent playlists. Dynamic database migrations (oldVersion < newVersion) reset schemas safely, and cache initialization purges stale generic engine records.
