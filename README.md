@@ -56,24 +56,24 @@ Tracker modules are song instructions with instrument samples, not linear audio 
 
 ```mermaid
 flowchart LR
-  subgraph S1 ["1. User Selection"]
-    SEL["Track Selected<br/>Tracker Module"]
+  subgraph S1 ["1. Selection"]
+    SEL["Track Selected<br/>Raw Module"]
   end
 
   subgraph S2 ["2. Dual Engines"]
     direction TB
-    P1["Phase 1: Live DSP<br/>dspworker to worklet<br/>0 ms Instant Sound"]
-    P2["Phase 2: Compile<br/>worker + mp3.wasm<br/>18,432-Sample Batches"]
+    P1["Phase 1: Live<br/>dspworker.js<br/>0 ms Sound"]
+    P2["Phase 2: Render<br/>worker.js<br/>mp3.wasm + FFT"]
   end
 
-  subgraph S3 ["3. Native Stream"]
-    P3["Phase 3: Handoff<br/>nativeAudio (15 ms)<br/>0% DSP CPU"]
+  subgraph S3 ["3. Native Audio"]
+    P3["Phase 3: Native<br/>nativeAudio<br/>0% DSP CPU"]
   end
 
   SEL --> P1
   SEL --> P2
   P2 --> P3
-  P1 -.->|Zero-CPU Handoff| P3
+  P1 -.->|Handoff| P3
 ```
 
 | Phase | Deck Status | Pipeline | Benefit |
