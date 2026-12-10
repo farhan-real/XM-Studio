@@ -2,16 +2,20 @@
  * js/engine/dsp/meta.js - Track metadata validation and format resolution without silent fallbacks.
  */
 (function(window) {
-  const NATIVE_STREAM_EXTS = new Set(['.mp3', '.ogg', '.wav', '.flac', '.aac', '.m4a', '.weba']);
-
-  const TRACKER_EXTS = new Set([
-    'xm', 'mod', 'it', 's3m', 'mtm', 'mo3', 'med', '669', 'far', 'ptm',
-    'amf', 'ams', 'dbm', 'digi', 'dmf', 'dsm', 'dtm', 'gdm', 'imf', 'j2b',
-    'mptm', 'okt', 'plm', 'psm', 'sfx', 'stm', 'ult', 'umx', 'mdl', 'stp'
+  const NATIVE_EXTS = new Set([
+    'mp3', 'ogg', 'oga', 'opus', 'wav', 'flac', 'aac', 'm4a', 'm4b', 'weba', 'webm', 'mp4'
   ]);
 
-  const NATIVE_EXTS = new Set([
-    'mp3', 'ogg', 'wav', 'flac', 'aac', 'm4a', 'weba'
+  const NATIVE_STREAM_EXTS = new Set(Array.from(NATIVE_EXTS, (e) => `.${e}`));
+
+  const TRACKER_EXTS = new Set([
+    'mptm', 'mod', 's3m', 'xm', 'it', '667', '669', 'amf', 'ams', 'c67', 'cba',
+    'dbm', 'digi', 'dmf', 'dsm', 'dsym', 'dtm', 'etx', 'far', 'fc', 'fc13', 'fc14',
+    'fmt', 'fst', 'ftm', 'imf', 'ims', 'ice', 'j2b', 'm15', 'mdl', 'med', 'mms',
+    'mt2', 'mtm', 'mus', 'nst', 'okt', 'plm', 'psm', 'pt36', 'ptm', 'puma', 'rtm',
+    'sfx', 'sfx2', 'smod', 'st26', 'stk', 'stm', 'stx', 'stp', 'symmod', 'tcb',
+    'gmc', 'gtk', 'gt2', 'ult', 'unic', 'wow', 'xmf', 'gdm', 'mo3', 'oxm', 'umx',
+    'xpk', 'ppm', 'mmcmp'
   ]);
 
   const SUPPORTED_EXTS = new Set([...TRACKER_EXTS, ...NATIVE_EXTS]);

@@ -7,13 +7,13 @@
   let scheduleTimer = null;
   let abortController = null;
   const LOOKAHEAD_COUNT = 2;
-  const NATIVE_EXTS = new Set(['mp3', 'ogg', 'wav', 'flac', 'aac', 'm4a', 'weba']);
+  const isNativeExt = (ext) => window.XMMeta && window.XMMeta.NATIVE_EXTS ? window.XMMeta.NATIVE_EXTS.has(ext) : false;
 
   function isTrackerTrack(track) {
     if (!track) return false;
     if (!track.ext) throw new Error(`Track "${track.title}" has no extension.`);
     const ext = track.ext.replace(/^\./, '').toLowerCase();
-    return !NATIVE_EXTS.has(ext);
+    return !isNativeExt(ext);
   }
 
   async function resolveTrackBuffer(track) {

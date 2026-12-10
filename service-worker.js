@@ -1,5 +1,5 @@
 // service-worker.js - Resilient offline PWA runtime caching with network-first app shell.
-const CACHE_NAME = 'xm-runtime-v60';
+const CACHE_NAME = 'xm-runtime-v61';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -133,15 +133,7 @@ self.addEventListener('fetch', (e) => {
         if (
           netRes &&
           netRes.status === 200 &&
-          (url.includes('.xm') ||
-           url.includes('.mod') ||
-           url.includes('.it') ||
-           url.includes('.s3m') ||
-           url.includes('.flac') ||
-           url.includes('.mp3') ||
-           url.includes('.wav') ||
-           url.includes('libopenmpt.js.mem') ||
-           url.endsWith('.wasm'))
+          /\.(?:xm|mod|it|s3m|mptm|mtm|mo3|oxm|fc|fc13|fc14|med|669|far|ptm|ult|umx|flac|mp3|ogg|oga|opus|wav|aac|m4a|weba|wasm)(?:$|[?#])/i.test(url)
         ) {
           const clone = netRes.clone();
           caches.open(CACHE_NAME).then((c) => c.put(req, clone));

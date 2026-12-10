@@ -189,7 +189,7 @@
       return;
     }
 
-    const isTracker = !new Set(['mp3', 'ogg', 'wav', 'flac', 'aac', 'm4a', 'weba']).has(ext.toLowerCase());
+    const isTracker = !(window.XMMeta && window.XMMeta.NATIVE_EXTS && window.XMMeta.NATIVE_EXTS.has(ext.toLowerCase()));
     if (!isTracker && (window.XMAudio.currentAudioBlob || window.XMAudio.currentAudioSrc)) {
       let blob = window.XMAudio.currentAudioBlob;
       if (!blob && window.XMAudio.currentAudioSrc) {

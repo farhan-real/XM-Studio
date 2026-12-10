@@ -113,9 +113,9 @@
         </div>
         <div class="source-config-card">
           <div class="source-card-header"><span class="spec-key">CUSTOM MUSIC ARCHIVE</span><span class="badge" id="customCountBadge">0 ADDED</span></div>
-          <p class="source-subtext">Add tracker or audio files (.xm, .mod, .it, .s3m, .mtm, .flac, .mp3, .ogg, .wav, .v2m, .mid, .ahx, .sid). Stored permanently in IndexedDB and blended into Archive.</p>
+          <p class="source-subtext">Add tracker modules (.xm, .mod, .it, .s3m, .fc14, .mo3, .oxm, .mtm, .669, etc.) or audio files (.flac, .mp3, .ogg, .opus, .wav, .m4a). Stored permanently in IndexedDB and blended into Archive.</p>
           <div class="source-actions">
-            <input type="file" id="inputCustomFiles" multiple accept=".xm,.mod,.it,.s3m,.mtm,.flac,.mp3,.ogg,.wav,.v2m,.mid,.ahx,.sid" class="hide" />
+            <input type="file" id="inputCustomFiles" multiple accept=".xm,.mod,.it,.s3m,.mptm,.mtm,.mo3,.oxm,.fc,.fc13,.fc14,.med,.669,.667,.far,.ptm,.amf,.ams,.c67,.cba,.dbm,.digi,.dmf,.dsm,.dsym,.dtm,.etx,.fmt,.fst,.ftm,.imf,.ims,.ice,.j2b,.m15,.mdl,.mms,.mt2,.mus,.nst,.okt,.plm,.psm,.pt36,.puma,.rtm,.sfx,.sfx2,.smod,.st26,.stk,.stm,.stx,.stp,.symmod,.tcb,.gmc,.gtk,.gt2,.ult,.unic,.wow,.xmf,.gdm,.umx,.xpk,.ppm,.mmcmp,.flac,.mp3,.ogg,.oga,.opus,.wav,.aac,.m4a,.m4b,.weba,.webm,.mp4" class="hide" />
             <button type="button" class="action-btn" id="btnAddCustomFile"><svg aria-hidden="true" viewBox="0 0 24 24" class="action-icon"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg><span>ADD TRACKS</span></button>
             <button type="button" class="action-btn action-btn-secondary" id="btnClearAllCustom"><span>CLEAR ALL</span></button>
           </div>
@@ -198,7 +198,7 @@
         </div>
       </div>
       <div class="ingest-deck">
-        <input type="file" id="fileInput" accept=".xm,.mod,.it,.s3m,.mtm,.flac,.mp3,.ogg,.wav,.v2m,.mid,.ahx,.sid" />
+        <input type="file" id="fileInput" accept=".xm,.mod,.it,.s3m,.mptm,.mtm,.mo3,.oxm,.fc,.fc13,.fc14,.med,.669,.667,.far,.ptm,.amf,.ams,.c67,.cba,.dbm,.digi,.dmf,.dsm,.dsym,.dtm,.etx,.fmt,.fst,.ftm,.imf,.ims,.ice,.j2b,.m15,.mdl,.mms,.mt2,.mus,.nst,.okt,.plm,.psm,.pt36,.puma,.rtm,.sfx,.sfx2,.smod,.st26,.stk,.stm,.stx,.stp,.symmod,.tcb,.gmc,.gtk,.gt2,.ult,.unic,.wow,.xmf,.gdm,.umx,.xpk,.ppm,.mmcmp,.flac,.mp3,.ogg,.oga,.opus,.wav,.aac,.m4a,.m4b,.weba,.webm,.mp4" />
         <button type="button" class="action-btn" id="btnBrowse"><svg aria-hidden="true" viewBox="0 0 24 24" class="action-icon"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg><span>OPEN TRACK</span></button>
         <button type="button" class="action-btn action-btn-secondary" id="btnDownload" disabled><svg aria-hidden="true" viewBox="0 0 24 24" class="action-icon"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg><span>EXPORT AUDIO</span></button>
       </div>

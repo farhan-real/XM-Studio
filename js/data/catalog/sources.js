@@ -3,7 +3,7 @@
  */
 (function(window) {
   const DEFAULT_REPO = { id: 'repo_default', name: 'Default Repository', url: 'https://farhan-real.github.io/XM-Music/', enabled: true, isDefault: true, trackCount: 0 };
-  const SUPPORTED_EXTS = ['.xm', '.mod', '.it', '.s3m', '.mtm', '.flac', '.mp3', '.ogg', '.wav', '.v2m', '.mid', '.ahx', '.sid'];
+  const getSupportedExts = () => window.XMMeta ? Array.from(window.XMMeta.SUPPORTED_EXTS, (e) => '.' + e) : ['.xm', '.mod', '.it', '.s3m'];
 
   function getRepos() {
     const raw = localStorage.getItem('xm_remote_repos');
@@ -265,7 +265,7 @@
 
   async function handleFolderSelection(fileList) {
     const files = Array.from(fileList ? fileList : []);
-    const valid = files.filter(f => SUPPORTED_EXTS.some(ext => f.name.toLowerCase().endsWith(ext)));
+    const valid = files.filter(f => getSupportedExts().some(ext => f.name.toLowerCase().endsWith(ext)));
     if (valid.length === 0) {
       const msg = 'No supported tracker or audio files found in selected directory.';
       if (folderStatusMsg) folderStatusMsg.textContent = msg;
