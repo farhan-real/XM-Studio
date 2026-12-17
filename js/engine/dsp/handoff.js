@@ -17,6 +17,7 @@
       throw new Error('XMHandoff: AudioContext or audio element missing.');
     }
     if (audioEl.crossOrigin !== 'anonymous') audioEl.crossOrigin = 'anonymous';
+    audioEl.volume = 1.0;
     if (!nativeAudioSource) {
       nativeAudioSource = player.context.createMediaElementSource(audioEl);
       nativeDelayNode = player.context.createDelay(1.0);

@@ -67,6 +67,7 @@
         } else if (msg.type === 'complete') {
           self.resetJob();
           if (onComplete) onComplete(msg.blob, msg.visData, msg.visFps, msg.duration, msg.engine, msg.channels);
+          if (document.hidden && !self.isCompiling) self.terminateWorker();
         } else if (msg.type === 'error') {
           self.resetJob();
           const err = new Error(`Worker compilation failed: ${msg.message}`);
@@ -190,6 +191,12 @@
 
   AudioCompiler.prototype.cleanup = function() {
     this.terminateWorker();
+  };
+
+  AudioCompiler.prototype.releaseIdleWorker = function() {
+    if (!this.isCompiling && this.worker) {
+      this.terminateWorker();
+    }
   };
 
   AudioCompiler.prototype.cancel = function() {

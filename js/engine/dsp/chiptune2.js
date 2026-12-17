@@ -6,7 +6,7 @@
   if (!ChiptuneAudioContext) throw new Error('Fatal: Web Audio API is not supported in this browser.');
 
   function ChiptuneJsPlayer() {
-    this.context = new ChiptuneAudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    this.context = new ChiptuneAudioContext({ sampleRate: 48000, latencyHint: 'playback' });
     this.sampleRate = this.context.sampleRate;
     this.gainNode = this.context.createGain();
     this.workletGain = this.context.createGain();
@@ -41,6 +41,16 @@
     this.pendingLoadErrback = null;
     this.loadSeq = 0;
     this.activeFetchController = null;
+
+    this.context.onstatechange = () => {
+      if (
+        this.context.state !== 'running' &&
+        this.currentPlayingNode &&
+        !this.currentPlayingNode.paused
+      ) {
+        this.unlock();
+      }
+    };
 
     this.initPipeline();
   }
@@ -151,6 +161,12 @@
   ChiptuneJsPlayer.prototype.unlock = function() {
     if (this.context && this.context.state !== 'running') {
       this.context.resume().catch((err) => console.error('[ChiptuneJsPlayer] AudioContext resume failed:', err));
+    }
+  };
+
+  ChiptuneJsPlayer.prototype.suspend = function() {
+    if (this.context && this.context.state === 'running') {
+      this.context.suspend().catch(() => {});
     }
   };
 

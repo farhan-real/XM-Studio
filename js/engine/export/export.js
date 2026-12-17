@@ -176,7 +176,10 @@
       return;
     }
 
-    const cached = window.XMAudio.getCachedCompiled ? window.XMAudio.getCachedCompiled(targetTrackId, activeFormat) : null;
+    let cached = window.XMAudio.getCachedCompiled ? window.XMAudio.getCachedCompiled(targetTrackId, activeFormat) : null;
+    if (!cached && window.XMCache && window.XMCache.getAsync) {
+      cached = await window.XMCache.getAsync(targetTrackId, activeFormat);
+    }
     if (cached && cached.blob) {
       if (window.XMApp && window.XMApp.setCompileStatus) window.XMApp.setCompileStatus('ready');
       triggerBlobDownload(cached.blob, downloadFilename);

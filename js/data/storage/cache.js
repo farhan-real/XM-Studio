@@ -9,10 +9,21 @@
   const MAX_GLOBAL_ITEMS = 35;
   const MAX_PER_PLAYLIST = 10;
   const MAX_ACTIVE_PLAYLISTS = 3;
+  const MAX_RAM_ITEMS = 4;
   const CURRENT_VIS_FPS = 15;
 
+  const metaCache = new Map();
   const ramCache = new Map();
   let dbPromise = null;
+
+  function setRamEntry(key, entry) {
+    ramCache.delete(key);
+    ramCache.set(key, entry);
+    while (ramCache.size > MAX_RAM_ITEMS) {
+      const oldestKey = ramCache.keys().next().value;
+      ramCache.delete(oldestKey);
+    }
+  }
 
   function isStaleEngine(engine, ext) {
     if (!engine) return true;
@@ -122,6 +133,7 @@
         }
 
         toDelete.forEach((id) => {
+          metaCache.delete(id);
           ramCache.delete(id);
           metaStore.delete(id);
           blobStore.delete(id);
@@ -144,6 +156,7 @@
       req.onsuccess = () => {
         const items = req.result ? req.result : [];
         items.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        metaCache.clear();
         ramCache.clear();
 
         const validMeta = [];
@@ -151,6 +164,7 @@
           const item = items[i];
           if (item.visFps === CURRENT_VIS_FPS && !isStaleEngine(item.engine, item.format) && validMeta.length < MAX_GLOBAL_ITEMS) {
             validMeta.push(item);
+            metaCache.set(item.id, item);
           } else {
             metaStore.delete(item.id);
             blobStore.delete(item.id);
@@ -158,15 +172,17 @@
         }
         if (validMeta.length === 0) return;
 
+        // Only hydrate the most recent entries into RAM to keep Android RSS low and avoid lmkd eviction.
+        const preloadCount = Math.min(MAX_RAM_ITEMS, validMeta.length);
         const rTx = db.transaction(STORE_NAME, 'readonly');
         const rStore = rTx.objectStore(STORE_NAME);
-        for (let i = 0; i < validMeta.length; i++) {
+        for (let i = 0; i < preloadCount; i++) {
           const meta = validMeta[i];
           const bReq = rStore.get(meta.id);
           bReq.onsuccess = () => {
             const payload = bReq.result;
             if (!payload || !payload.blob || !payload.visData) return;
-            ramCache.set(meta.id, {
+            setRamEntry(meta.id, {
               blob: payload.blob,
               ext: meta.format,
               visData: payload.visData,
@@ -186,7 +202,24 @@
   }
 
   function has(trackId, format) {
-    return ramCache.has(`${trackId}_${format.toLowerCase()}`);
+    const key = `${trackId}_${format.toLowerCase()}`;
+    return ramCache.has(key) || metaCache.has(key);
+  }
+
+  function touchLru(key) {
+    openDB().then((db) => {
+      if (!db) return;
+      const tx = db.transaction(META_STORE, 'readwrite');
+      const metaStore = tx.objectStore(META_STORE);
+      const getReq = metaStore.get(key);
+      getReq.onsuccess = () => {
+        const record = getReq.result;
+        if (record) {
+          record.timestamp = Date.now();
+          metaStore.put(record);
+        }
+      };
+    }).catch((err) => console.error('[XMCache] Error updating LRU timestamp:', err));
   }
 
   function get(trackId, format) {
@@ -197,26 +230,69 @@
         clearKey(trackId, format);
         return null;
       }
-      openDB().then((db) => {
-        if (!db) return;
-        const tx = db.transaction(META_STORE, 'readwrite');
-        const metaStore = tx.objectStore(META_STORE);
-        const getReq = metaStore.get(key);
-        getReq.onsuccess = () => {
-          const record = getReq.result;
-          if (record) {
-            record.timestamp = Date.now();
-            metaStore.put(record);
-          }
-        };
-      }).catch((err) => console.error('[XMCache] Error updating LRU timestamp:', err));
+      setRamEntry(key, item);
+      touchLru(key);
       return item;
     }
     return null;
   }
 
+  async function getAsync(trackId, format) {
+    const syncHit = get(trackId, format);
+    if (syncHit) return syncHit;
+    const key = `${trackId}_${format.toLowerCase()}`;
+    const meta = metaCache.get(key);
+    if (!meta) return null;
+    if (meta.visFps !== CURRENT_VIS_FPS || isStaleEngine(meta.engine, meta.format)) {
+      clearKey(trackId, format);
+      return null;
+    }
+    try {
+      const db = await openDB();
+      if (!db) return null;
+      return await new Promise((resolve) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(key);
+        req.onsuccess = () => {
+          const payload = req.result;
+          if (!payload || !payload.blob || !payload.visData) {
+            clearKey(trackId, format);
+            resolve(null);
+            return;
+          }
+          const entry = {
+            blob: payload.blob,
+            ext: meta.format,
+            visData: payload.visData,
+            visFps: meta.visFps,
+            duration: meta.duration,
+            playlistId: meta.playlistId,
+            engine: meta.engine,
+            channels: meta.channels
+          };
+          setRamEntry(key, entry);
+          touchLru(key);
+          resolve(entry);
+        };
+        req.onerror = () => resolve(null);
+      });
+    } catch (err) {
+      console.error('[XMCache] Async read failed:', err);
+      return null;
+    }
+  }
+
+  function trimRam(keepTrackId) {
+    for (const key of Array.from(ramCache.keys())) {
+      if (!keepTrackId || !key.startsWith(`${keepTrackId}_`)) {
+        ramCache.delete(key);
+      }
+    }
+  }
+
   function clearKey(trackId, format) {
     const key = `${trackId}_${format.toLowerCase()}`;
+    metaCache.delete(key);
     ramCache.delete(key);
     openDB().then((db) => {
       if (!db) return;
@@ -243,24 +319,26 @@
       channels: channels
     };
 
-    ramCache.set(key, entry);
+    setRamEntry(key, entry);
+    const metaRecord = {
+      id: key,
+      trackId,
+      format: fmt,
+      visFps: entry.visFps,
+      duration: entry.duration,
+      playlistId: entry.playlistId,
+      engine: entry.engine,
+      channels: entry.channels,
+      timestamp: Date.now()
+    };
+    metaCache.set(key, metaRecord);
 
     try {
       const db = await openDB();
       if (!db) return;
       const tx = db.transaction([STORE_NAME, META_STORE], 'readwrite');
       tx.objectStore(STORE_NAME).put({ id: key, blob, visData: entry.visData });
-      tx.objectStore(META_STORE).put({
-        id: key,
-        trackId,
-        format: fmt,
-        visFps: entry.visFps,
-        duration: entry.duration,
-        playlistId: entry.playlistId,
-        engine: entry.engine,
-        channels: entry.channels,
-        timestamp: Date.now()
-      });
+      tx.objectStore(META_STORE).put(metaRecord);
       tx.oncomplete = () => enforceQuotas(db);
       tx.onerror = () => console.error('[XMCache] Error persisting record to IndexedDB:', tx.error);
     } catch (err) {
@@ -269,6 +347,7 @@
   }
 
   function clear() {
+    metaCache.clear();
     ramCache.clear();
     openDB().then((db) => {
       if (!db) return;
@@ -278,5 +357,5 @@
     }).catch((err) => console.error('[XMCache] Clear cache error:', err));
   }
 
-  window.XMCache = { init, get, has, set, clear, clearKey, isStaleEngine, MAX_PER_PLAYLIST, MAX_GLOBAL_ITEMS };
+  window.XMCache = { init, get, getAsync, has, set, clear, clearKey, trimRam, isStaleEngine, MAX_PER_PLAYLIST, MAX_GLOBAL_ITEMS };
 })(window);

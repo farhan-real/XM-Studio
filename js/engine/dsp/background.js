@@ -43,6 +43,13 @@
     writeStr(36, 'data');
     view.setUint32(40, dataBytes, true);
 
+    // Sub-audible ~-76 dBFS dither keeps Chromium's AudioStreamMonitor marking the carrier audible
+    // so Android retains Chrome's MediaSession foreground service during live DSP playback.
+    const pcm = new Int16Array(buffer, 44, numSamples);
+    for (let i = 0; i < numSamples; i++) {
+      pcm[i] = (i & 1) ? 5 : -5;
+    }
+
     cachedCarrierBlob = new Blob([buffer], { type: 'audio/wav' });
     cachedCarrierBlob._dur = dur;
     return cachedCarrierBlob;
@@ -119,6 +126,11 @@
     }
   }
 
+  function isCarrierActive() {
+    const audioEl = getAudioElement();
+    return Boolean(audioEl && activeCarrierUrl && audioEl.src === activeCarrierUrl);
+  }
+
   function releaseCarrier() {
     const audioEl = getAudioElement();
     clearPendingReady(audioEl);
@@ -138,10 +150,11 @@
 
   function unlock() {
     const audioEl = getAudioElement();
-    if (isActive && audioEl && audioEl.paused && audioEl.src) {
+    const isUsingNative = window.XMAudio ? window.XMAudio.isUsingPureNative : false;
+    if (isActive && audioEl && audioEl.paused && audioEl.src && (isUsingNative || isCarrierActive())) {
       audioEl.play().catch(() => {});
     }
-    if (window.XMAudio && window.XMAudio.player) {
+    if (!isUsingNative && window.XMAudio && window.XMAudio.player) {
       window.XMAudio.player.unlock();
     }
   }
@@ -149,11 +162,16 @@
   function setPlaybackState(playing) {
     isActive = Boolean(playing);
     const audioEl = getAudioElement();
+    const isUsingNative = window.XMAudio ? window.XMAudio.isUsingPureNative : false;
 
     if (isActive) {
-      if (audioEl && audioEl.paused && audioEl.src) audioEl.play().catch(() => {});
-      if (window.XMAudio && window.XMAudio.player) window.XMAudio.player.unlock();
-    } else if (audioEl && !audioEl.paused) {
+      if (audioEl && audioEl.paused && audioEl.src && (isUsingNative || isCarrierActive())) {
+        audioEl.play().catch(() => {});
+      }
+      if (!isUsingNative && window.XMAudio && window.XMAudio.player) {
+        window.XMAudio.player.unlock();
+      }
+    } else if (audioEl && !audioEl.paused && (isUsingNative || isCarrierActive())) {
       audioEl.pause();
     }
 
@@ -234,9 +252,18 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (window.XMAudio && window.XMAudio.isPlaying()) unlock();
-    if (!document.hidden && window.XMApp && window.XMApp.onForegroundResume) {
-      window.XMApp.onForegroundResume();
+    if (document.hidden) {
+      if (window.XMAudio && window.XMAudio.onBackground) window.XMAudio.onBackground();
+      if (window.AudioCompiler && window.AudioCompiler.releaseIdleWorker) window.AudioCompiler.releaseIdleWorker();
+      if (window.XMCache && window.XMCache.trimRam) {
+        const cur = window.XMAudio && window.XMAudio.currentTrackItem ? window.XMAudio.currentTrackItem.id : null;
+        window.XMCache.trimRam(cur);
+      }
+    } else {
+      if (window.XMAudio && window.XMAudio.isPlaying()) unlock();
+      if (window.XMApp && window.XMApp.onForegroundResume) {
+        window.XMApp.onForegroundResume();
+      }
     }
   });
 
@@ -246,6 +273,7 @@
     unlock,
     mountCarrier,
     releaseCarrier,
+    isCarrierActive,
     clearMetadata,
     setPlaybackState,
     updateMetadata,

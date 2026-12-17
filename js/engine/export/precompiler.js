@@ -6,7 +6,7 @@
   let currentPrecompileTrackId = null;
   let scheduleTimer = null;
   let abortController = null;
-  const LOOKAHEAD_COUNT = 2;
+  const LOOKAHEAD_COUNT = 3;
   const isNativeExt = (ext) => window.XMMeta && window.XMMeta.NATIVE_EXTS ? window.XMMeta.NATIVE_EXTS.has(ext) : false;
 
   function isTrackerTrack(track) {

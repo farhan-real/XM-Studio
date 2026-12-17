@@ -140,7 +140,8 @@
     localStorage.setItem('xm_play_mode', mode);
 
     if (window.XMAudio) {
-      window.XMAudio.audioEl.loop = isLooping;
+      if (window.XMAudio.setLoop) window.XMAudio.setLoop(isLooping);
+      else window.XMAudio.audioEl.loop = isLooping;
       window.XMAudio.player.setRepeat(isLooping);
     }
     if (isShuffle && !wasShuffle) {

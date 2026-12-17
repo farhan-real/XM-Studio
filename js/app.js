@@ -10,6 +10,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (!window.XMAudio) throw new Error('Fatal: XMAudio module is not loaded.');
   const { player, audioEl } = window.XMAudio;
+  if (window.XMAudio.setVolume) window.XMAudio.setVolume(0.85);
   if (window.XMVisualizer && window.XMVisualizer.start) window.XMVisualizer.start(player);
   if (window.AudioCompiler && window.AudioCompiler.init) window.AudioCompiler.init();
   if (window.XMCache && window.XMCache.init) window.XMCache.init();
@@ -221,17 +222,25 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  audioEl.addEventListener('timeupdate', updateProgress);
-  audioEl.addEventListener('durationchange', () => {
-    const d = window.XMAudio.getDuration();
-    if (d > 0) window.XMApp.updateDuration(d);
-  });
-  audioEl.addEventListener('error', () => {
-    const err = audioEl.error;
-    console.error('[Audio Error]', err ? `Code ${err.code}: ${err.message}` : 'Media error');
-    setPlaybackStatus('idle');
-    setCompileStatus('error');
-    setPlayingState(false);
+  const mediaEls = [audioEl, window.XMAudio.handoffEl].filter(Boolean);
+  mediaEls.forEach((el) => {
+    el.addEventListener('timeupdate', () => {
+      if (!window.XMAudio.activeMediaEl || el === window.XMAudio.activeMediaEl) updateProgress();
+    });
+    el.addEventListener('durationchange', () => {
+      if (window.XMAudio.activeMediaEl && el !== window.XMAudio.activeMediaEl) return;
+      const d = window.XMAudio.getDuration();
+      if (d > 0) window.XMApp.updateDuration(d);
+    });
+    el.addEventListener('error', () => {
+      if (window.XMAudio.activeMediaEl && el !== window.XMAudio.activeMediaEl) return;
+      if (!el.getAttribute('src')) return;
+      const err = el.error;
+      console.error('[Audio Error]', err ? `Code ${err.code}: ${err.message}` : 'Media error');
+      setPlaybackStatus('idle');
+      setCompileStatus('error');
+      setPlayingState(false);
+    });
   });
 
   document.addEventListener('visibilitychange', () => {
@@ -396,8 +405,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   volSlider.addEventListener('input', (e) => {
     const v = parseFloat(e.target.value);
-    audioEl.volume = v;
-    player.setVolume(v);
+    if (window.XMAudio.setVolume) window.XMAudio.setVolume(v);
+    else { audioEl.volume = v; player.setVolume(v); }
     syncVolumeReadout(v);
     if (v > 0) prevVolume = v;
   });
@@ -406,8 +415,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const curV = parseFloat(volSlider.value);
     const target = curV > 0 ? 0 : (prevVolume ? prevVolume : 0.85);
     if (curV > 0) prevVolume = curV;
-    audioEl.volume = target;
-    player.setVolume(target);
+    if (window.XMAudio.setVolume) window.XMAudio.setVolume(target);
+    else { audioEl.volume = target; player.setVolume(target); }
     volSlider.value = target;
     syncVolumeReadout(target);
   });

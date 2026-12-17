@@ -262,8 +262,8 @@ class XMAudioWorkletProcessor extends AudioWorkletProcessor {
       }
     }
 
-    if (this.ringCount + this.pendingChunks < 8 && !this.isPaused && !this.isEos) {
-      this.requestPull(this.ringCount < 4 ? 4 : 2);
+    if (this.ringCount + this.pendingChunks < 10 && !this.isPaused && !this.isEos) {
+      this.requestPull(this.ringCount < 6 ? 4 : 2);
     }
 
     if (framesWritten < framesNeeded) {
