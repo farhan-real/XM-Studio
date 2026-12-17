@@ -198,6 +198,7 @@ html.keyboard-nav :where(a, button, input, select, textarea, summary, [tabindex]
   width: 480px;
   max-width: 100%;
   flex-shrink: 0;
+  container: chassis / inline-size;
   background: var(--surface-base);
   border: 1px solid var(--border-strong);
   border-radius: 12px;
@@ -244,6 +245,10 @@ html.keyboard-nav :where(a, button, input, select, textarea, summary, [tabindex]
     flex: none;
     width: 100%;
     max-width: 480px;
+  }
+  .chassis:not(.mobile-mini) {
+    padding: 14px;
+    gap: 12px;
   }
   .chassis.mobile-mini {
     position: fixed;
