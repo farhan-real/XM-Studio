@@ -27,7 +27,7 @@
     const resolvedUrl = track.url ? track.url : (track.path ? (track.path.startsWith('http') ? track.path : 'https://farhan-real.github.io/XM-Music/' + encodeURI(track.path.replace(/^\/+/, ''))) : null);
     if (!resolvedUrl) throw new Error(`No path or URL found for track: ${track.title}`);
 
-    const res = await fetch(resolvedUrl, { signal: abortController ? abortController.signal : undefined });
+    const res = await fetch(resolvedUrl, { signal: abortController ? abortController.signal : undefined, priority: 'low' });
     if (!res.ok) throw new Error(`HTTP ${res.status} fetching track for precompile`);
     return await res.arrayBuffer();
   }
@@ -188,7 +188,9 @@
 
     const audioEl = document.getElementById('nativeAudio');
     if (audioEl) {
-      audioEl.addEventListener('play', () => schedule(1500));
+      audioEl.addEventListener('play', () => {
+        if (window.XMAudio && window.XMAudio.isNativeStream) schedule(1500);
+      });
     }
   }
 

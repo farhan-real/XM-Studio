@@ -6,9 +6,17 @@
   let cachedCarrierBlob = null;
   let cachedPngUrl = null;
   let isActive = false;
+  let pendingReadyHandler = null;
+
+  function clearPendingReady(audioEl) {
+    if (pendingReadyHandler && audioEl) {
+      audioEl.removeEventListener('loadedmetadata', pendingReadyHandler);
+      pendingReadyHandler = null;
+    }
+  }
 
   function getCarrierBlob(durationSec) {
-    const dur = Math.max(10, Math.ceil(durationSec || 180));
+    const dur = Math.max(5, Math.min(10, Math.ceil(durationSec || 10)));
     if (cachedCarrierBlob && cachedCarrierBlob._dur >= dur) return cachedCarrierBlob;
 
     const sampleRate = 8000;
@@ -75,9 +83,10 @@
   function mountCarrier(durationSec, positionSec, shouldPlay) {
     const audioEl = getAudioElement();
     if (!audioEl) return;
+    clearPendingReady(audioEl);
 
     if (!activeCarrierUrl) {
-      const blob = getCarrierBlob(durationSec || 180);
+      const blob = getCarrierBlob(durationSec || 10);
       activeCarrierUrl = URL.createObjectURL(blob);
     }
 
@@ -87,7 +96,7 @@
     }
 
     const startCarrierPlayback = () => {
-      if (!shouldPlay || !audioEl.paused) return;
+      if (!shouldPlay || !audioEl.paused || audioEl.src !== activeCarrierUrl) return;
       audioEl.play().then(() => {
         if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
         updatePositionState();
@@ -95,6 +104,8 @@
     };
 
     const onReady = () => {
+      pendingReadyHandler = null;
+      if (audioEl.src !== activeCarrierUrl) return;
       if (positionSec > 0 && isFinite(positionSec)) {
         try { audioEl.currentTime = Math.min(positionSec, audioEl.duration || positionSec); } catch (e) {}
       }
@@ -102,11 +113,15 @@
     };
 
     if (audioEl.readyState >= 1) onReady();
-    else audioEl.addEventListener('loadedmetadata', onReady, { once: true });
+    else {
+      pendingReadyHandler = onReady;
+      audioEl.addEventListener('loadedmetadata', onReady, { once: true });
+    }
   }
 
   function releaseCarrier() {
     const audioEl = getAudioElement();
+    clearPendingReady(audioEl);
     if (audioEl && activeCarrierUrl && audioEl.src === activeCarrierUrl) {
       audioEl.pause();
     }

@@ -10,7 +10,14 @@
   let activeObjectUrl = null, currentExt = '', isNativeStream = false;
   let activeTitle = 'No Module Loaded', activeArtist = '', activeDuration = 0;
   let activeEngine = 'NONE', activeChannels = '--';
-  let currentTrackItem = null, currentLoadId = 0;
+  let currentTrackItem = null, currentLoadId = 0, compileStartTimer = null;
+
+  function clearCompileTimer() {
+    if (compileStartTimer) {
+      clearTimeout(compileStartTimer);
+      compileStartTimer = null;
+    }
+  }
 
   function unlockOnGesture() {
     if (player && player.unlock) player.unlock();
@@ -25,6 +32,12 @@
       URL.revokeObjectURL(activeObjectUrl);
       activeObjectUrl = null;
     }
+  }
+
+  function swapObjectUrl(nextUrl) {
+    const prevUrl = activeObjectUrl;
+    activeObjectUrl = nextUrl;
+    if (prevUrl) URL.revokeObjectURL(prevUrl);
   }
 
   function prepareDirectNative() {
@@ -82,9 +95,13 @@
     }
   }
 
-  function playNativeElement(errorPrefix) {
+  function playNativeElement(errorPrefix, expectedLoadId) {
     player.unlock();
-    audioEl.play().then(() => notifyPlayState(true)).catch((err) => {
+    audioEl.play().then(() => {
+      if (expectedLoadId !== undefined && expectedLoadId !== currentLoadId) return;
+      notifyPlayState(true);
+    }).catch((err) => {
+      if (expectedLoadId !== undefined && expectedLoadId !== currentLoadId) return;
       if (err && err.name === 'AbortError') return;
       console.error('[XMAudio]', err);
       notifyPlayState(false);
@@ -184,6 +201,7 @@
 
   function unload() {
     currentLoadId++;
+    clearCompileTimer();
     if (window.XMHandoff) window.XMHandoff.cancel(player, audioEl);
     try {
       if (window.AudioCompiler && window.AudioCompiler.cancel) window.AudioCompiler.cancel();
@@ -249,17 +267,17 @@
     if (!engine && (!activeEngine || activeEngine === 'NONE')) throw new Error('Handoff error: Engine string is missing.');
     if (!channels && (!activeChannels || activeChannels === '--')) throw new Error('Handoff error: Channel count missing.');
 
-    activeDuration = duration;
     const isTracker = !window.XMMeta.NATIVE_STREAM_EXTS.has(`.${currentExt}`);
     const resolvedEngine = isTracker
       ? window.XMMeta.getDetailedTrackerEngine(engine, activeEngine, currentExt)
       : window.XMMeta.resolveTrackerEngine(engine ? engine : activeEngine, currentExt);
 
     const resolvedChannels = (activeChannels && activeChannels !== '--') ? activeChannels : channels;
-    setCachedCompiled(targetTrackId, format, blob, visData, visFps, activeDuration, resolvedEngine, resolvedChannels);
+    setCachedCompiled(targetTrackId, format, blob, visData, visFps, duration, resolvedEngine, resolvedChannels);
     const currentId = currentTrackItem ? currentTrackItem.id : (currentAudioSrc ? currentAudioSrc : activeTitle);
     if (targetTrackId !== currentId) return;
 
+    activeDuration = duration;
     activeEngine = resolvedEngine;
     activeChannels = resolvedChannels;
     currentAudioBlob = blob;
@@ -299,7 +317,9 @@
 
   function loadTrack(fileOrUrl, fallbackName, trackItemRef, queue, queueIdx) {
     const loadId = ++currentLoadId;
+    clearCompileTimer();
     if (window.XMHandoff) window.XMHandoff.cancel(player, audioEl);
+    if (window.XMExport && window.XMExport.cancelExport) window.XMExport.cancelExport();
     const extMatch = fallbackName ? fallbackName.toLowerCase().match(/\.[a-z0-9]+$/) : null;
     const parsedExt = extMatch ? extMatch[0].replace('.', '').toLowerCase() : '';
     const itemExt = trackItemRef && trackItemRef.ext ? String(trackItemRef.ext).replace(/^\./, '').toLowerCase() : '';
@@ -324,9 +344,7 @@
     player.unlock();
     player.stop();
     audioEl.pause();
-    safeSeekAudio(audioEl, 0);
     isNativeStream = false;
-    revokeActiveObjectUrl();
 
     activeTitle = targetTitle;
     activeArtist = targetArtist;
@@ -350,8 +368,9 @@
 
     if (!window.XMExport) throw new Error('loadTrack error: XMExport module is not available.');
     const activeFmt = window.XMExport.getActiveFormat();
+    const cacheFmt = (activeFmt === 'wav') ? 'wav' : 'mp3';
     const cacheKey = trackItemRef ? trackItemRef.id : (currentAudioSrc ? currentAudioSrc : targetTitle);
-    const cached = !isDirectNativeAudio ? getCachedCompiled(cacheKey, activeFmt) : null;
+    const cached = !isDirectNativeAudio ? getCachedCompiled(cacheKey, cacheFmt) : null;
 
     if (cached && cached.blob) {
       const hasStaleEngine = window.XMCache && window.XMCache.isStaleEngine
@@ -359,8 +378,8 @@
         : (cached.engine === currentExt.toUpperCase() || cached.engine === 'TRACKER');
 
       if (hasStaleEngine) {
-        if (window.XMCache && window.XMCache.clearKey) window.XMCache.clearKey(cacheKey, activeFmt);
-        compiledCache.delete(`${cacheKey}_${activeFmt.toLowerCase()}`);
+        if (window.XMCache && window.XMCache.clearKey) window.XMCache.clearKey(cacheKey, cacheFmt);
+        compiledCache.delete(`${cacheKey}_${cacheFmt}`);
       } else {
         isNativeStream = true;
         currentAudioBlob = cached.blob;
@@ -368,17 +387,15 @@
         activeEngine = window.XMMeta.getDetailedTrackerEngine(cached.engine, '', currentExt);
         activeChannels = cached.channels;
 
-        activeObjectUrl = URL.createObjectURL(cached.blob);
-        audioEl.src = activeObjectUrl;
-        safeSeekAudio(audioEl, 0);
+        const nextUrl = URL.createObjectURL(cached.blob);
+        if (window.XMBackground && window.XMBackground.releaseCarrier) window.XMBackground.releaseCarrier();
+        audioEl.src = nextUrl;
+        swapObjectUrl(nextUrl);
         audioEl.loop = window.XMQueue ? window.XMQueue.isLooping : false;
         prepareDirectNative();
         if (cached.visData && window.XMVisualizer && window.XMVisualizer.setVisualizerCache) window.XMVisualizer.setVisualizerCache(cached.visData, cached.visFps);
-        if (window.XMBackground) {
-          window.XMBackground.updateMetadata(targetTitle, targetArtist);
-          window.XMBackground.setPlaybackState(true);
-        }
-        playNativeElement('Playback Error');
+        if (window.XMBackground) window.XMBackground.updateMetadata(targetTitle, targetArtist);
+        playNativeElement('Playback Error', loadId);
         if (window.XMApp) {
           window.XMApp.updateTrackUI(targetTitle, targetArtist, activeEngine, activeChannels, true, trackNum);
           if (activeDuration > 0) window.XMApp.updateDuration(activeDuration);
@@ -393,16 +410,14 @@
     if (isDirectNativeAudio) {
       isNativeStream = true;
       currentAudioBlob = (fileOrUrl instanceof File || fileOrUrl instanceof Blob) ? fileOrUrl : null;
-      activeObjectUrl = currentAudioBlob ? URL.createObjectURL(currentAudioBlob) : null;
-      audioEl.src = activeObjectUrl ? activeObjectUrl : fileOrUrl;
-      safeSeekAudio(audioEl, 0);
+      const nextUrl = currentAudioBlob ? URL.createObjectURL(currentAudioBlob) : null;
+      if (window.XMBackground && window.XMBackground.releaseCarrier) window.XMBackground.releaseCarrier();
+      audioEl.src = nextUrl ? nextUrl : fileOrUrl;
+      swapObjectUrl(nextUrl);
       audioEl.loop = window.XMQueue ? window.XMQueue.isLooping : false;
       prepareDirectNative();
-      if (window.XMBackground) {
-        window.XMBackground.updateMetadata(targetTitle, targetArtist);
-        window.XMBackground.setPlaybackState(true);
-      }
-      playNativeElement('Playback Error');
+      if (window.XMBackground) window.XMBackground.updateMetadata(targetTitle, targetArtist);
+      playNativeElement('Playback Error', loadId);
       if (window.XMApp) {
         window.XMApp.updateTrackUI(targetTitle, targetArtist, activeEngine, '2CH', true, trackNum);
         if (window.XMApp.setCompileStatus) window.XMApp.setCompileStatus('ready');
@@ -414,10 +429,10 @@
     isNativeStream = false;
     prepareDirectNative();
     if (window.XMBackground) {
-      window.XMBackground.mountCarrier(180, 0, true);
+      window.XMBackground.mountCarrier(10, 0, true);
       window.XMBackground.updateMetadata(targetTitle, targetArtist);
-      window.XMBackground.setPlaybackState(true);
     }
+    revokeActiveObjectUrl();
 
     player.load(fileOrUrl, (buf) => {
       if (loadId !== currentLoadId) return;
@@ -447,7 +462,12 @@
       }
       if (window.XMExport && window.XMExport.startInitialCompile) {
         const trackId = trackItemRef ? trackItemRef.id : (currentAudioSrc ? currentAudioSrc : targetTitle);
-        window.XMExport.startInitialCompile(buf, trackId);
+        // Defer compilation briefly so dspworker fills the opening jitter buffer uncontested.
+        compileStartTimer = setTimeout(() => {
+          compileStartTimer = null;
+          if (loadId !== currentLoadId || (window.AudioCompiler && window.AudioCompiler.isCompilingActive)) return;
+          window.XMExport.startInitialCompile(buf, trackId);
+        }, 150);
       }
     }, (err) => {
       if (loadId !== currentLoadId) return;

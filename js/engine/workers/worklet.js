@@ -220,10 +220,10 @@ class XMAudioWorkletProcessor extends AudioWorkletProcessor {
         this.isEos = false;
         this.port.postMessage({ type: 'ended' });
       } else if (!this.isPaused && this.directPort) {
-        if (this.pendingChunks === 0 || ++this.underrunTicks > 32) {
+        if (this.pendingChunks === 0 || ++this.underrunTicks > 120) {
           this.pendingChunks = 0;
           this.underrunTicks = 0;
-          this.requestPull(8);
+          this.requestPull(4);
         }
       }
       return true;

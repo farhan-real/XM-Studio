@@ -1,5 +1,5 @@
 // service-worker.js - Resilient offline PWA runtime caching with network-first app shell.
-const CACHE_NAME = 'xm-runtime-v63';
+const CACHE_NAME = 'xm-runtime-v64';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -13,7 +13,18 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+function isStaticVendorRuntime(url) {
+  const clean = url.split('#')[0].split('?')[0].toLowerCase();
+  return (
+    clean.endsWith('/libopenmptsimd.js') ||
+    clean.endsWith('/libopenmptwasm.js') ||
+    clean.endsWith('/lamewasm.js') ||
+    clean.endsWith('/mp3.wasm')
+  );
+}
+
 function isShellAsset(url) {
+  if (isStaticVendorRuntime(url)) return false;
   const clean = url.split('#')[0].split('?')[0].toLowerCase();
   return (
     clean.endsWith('.js') ||
@@ -133,7 +144,7 @@ self.addEventListener('fetch', (e) => {
         if (
           netRes &&
           netRes.status === 200 &&
-          /\.(?:xm|mod|it|s3m|mptm|mtm|mo3|oxm|fc|fc13|fc14|med|669|far|ptm|ult|umx|flac|mp3|ogg|oga|opus|wav|aac|m4a|weba|wasm)(?:$|[?#])/i.test(url)
+          (isStaticVendorRuntime(url) || /\.(?:xm|mod|it|s3m|mptm|mtm|mo3|oxm|fc|fc13|fc14|med|669|far|ptm|ult|umx|flac|mp3|ogg|oga|opus|wav|aac|m4a|weba|wasm)(?:$|[?#])/i.test(url))
         ) {
           const clone = netRes.clone();
           caches.open(CACHE_NAME).then((c) => c.put(req, clone));

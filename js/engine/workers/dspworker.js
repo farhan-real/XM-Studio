@@ -4,7 +4,7 @@
 /* global importScripts, XMOpenMpt */
 importScripts('openmpt.js');
 
-let openmpt = null, directPort = null, sampleRate = 0, modulePtr = 0, isPlaying = false;
+let openmpt = null, directPort = null, sampleRate = 0, modulePtr = 0, isPlaying = false, needsRewind = false;
 let repeatCount = -1, leftBufferPtr = 0, rightBufferPtr = 0, renderedFrames = 0, activeLoadId = 0, moduleDuration = 0;
 const CHUNK_FRAMES = 4096;
 
@@ -64,7 +64,7 @@ function renderAndSendChunk() {
 }
 
 function renderBatch(count) {
-  const num = Math.min(16, Math.max(1, count));
+  const num = Math.min(8, Math.max(1, count));
   for (let i = 0; i < num; i++) {
     if (!isPlaying || !modulePtr) break;
     renderAndSendChunk();
@@ -83,9 +83,11 @@ self.onmessage = function(e) {
     directPort.onmessage = (msgEvent) => {
       if (msgEvent.data && msgEvent.data.type === 'pull') renderBatch(msgEvent.data.count ? msgEvent.data.count : 1);
     };
+    XMOpenMpt.ready().catch((err) => console.error('[dspworker] OpenMPT prewarm failed:', err));
   } else if (data.action === 'load') {
     const loadId = (typeof data.loadId === 'number') ? data.loadId : 0;
     activeLoadId = loadId;
+    needsRewind = false;
     freeModule();
     repeatCount = (typeof data.repeatCount === 'number') ? data.repeatCount : -1;
     XMOpenMpt.ready().then((mod) => {
@@ -106,17 +108,23 @@ self.onmessage = function(e) {
       self.postMessage({ type: 'error', loadId: 0, message: 'Cannot play: No tracker module is loaded.' });
       return;
     }
+    if (needsRewind) {
+      openmpt._openmpt_module_set_position_seconds(modulePtr, 0);
+      renderedFrames = 0;
+      needsRewind = false;
+    }
     isPlaying = true;
-    renderBatch(14);
+    renderBatch(4);
   } else if (data.action === 'pause') {
     isPlaying = false;
   } else if (data.action === 'seek') {
     if (modulePtr && openmpt && typeof data.seconds === 'number') {
       const targetSec = Math.max(0, data.seconds);
+      needsRewind = false;
       openmpt._openmpt_module_set_position_seconds(modulePtr, targetSec);
       renderedFrames = Math.round(targetSec * sampleRate);
       if (directPort) directPort.postMessage({ type: 'flush', position: targetSec });
-      if (isPlaying) renderBatch(14);
+      if (isPlaying) renderBatch(4);
     }
   } else if (data.action === 'repeat') {
     repeatCount = data.repeatCount;
@@ -124,12 +132,11 @@ self.onmessage = function(e) {
   } else if (data.action === 'stop') {
     isPlaying = false;
     renderedFrames = 0;
-    if (modulePtr && openmpt) {
-      openmpt._openmpt_module_set_position_seconds(modulePtr, 0);
-    }
+    needsRewind = Boolean(modulePtr);
     if (directPort) directPort.postMessage({ type: 'flush', position: 0 });
   } else if (data.action === 'unload') {
     activeLoadId++;
+    needsRewind = false;
     freeModule();
     if (directPort) directPort.postMessage({ type: 'flush', position: 0 });
   }

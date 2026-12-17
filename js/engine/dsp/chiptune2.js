@@ -204,7 +204,8 @@
     } else if (typeof input === 'string') {
       const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
       this.activeFetchController = controller;
-      fetch(input, controller ? { signal: controller.signal } : undefined)
+      const fetchOpts = controller ? { signal: controller.signal, priority: 'high' } : { priority: 'high' };
+      fetch(input, fetchOpts)
         .then((res) => {
           if (seq !== this.loadSeq) return null;
           if (!res.ok) throw new Error(`HTTP ${res.status} fetching module from ${input}`);
